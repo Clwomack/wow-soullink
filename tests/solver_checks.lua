@@ -42,6 +42,19 @@ local Z_BOUND = { good = 2.8, average = 3.4, bad = 5.0 }
 
 local latest = H.loadPrices("tests/prices/latest.lua")
 local hourly = dofile("tests/prices/hourly.lua")
+-- What the solver under test says a craft's time is worth (copper). Read from its text, never assumed:
+-- the sweep below patches whatever value it finds, and the made-up cases state their prices in it.
+local CRAFT_TIME
+do
+    local fh = assert(io.open(H.ROOT .. "/Core/Solver.lua", "rb"))
+    CRAFT_TIME = assert(tonumber(fh:read("*a"):match("local CRAFT_TIME = (%d+)")), "no `local CRAFT_TIME = <number>` in Core/Solver.lua")
+    fh:close()
+end
+-- the solver with CRAFT_TIME set to `ct` (nil: as it is)
+local function craftTimePatch(ct)
+    if not ct or ct == CRAFT_TIME then return nil end
+    return { ["Core/Solver.lua"] = { { "local CRAFT_TIME = " .. CRAFT_TIME, "local CRAFT_TIME = " .. ct } } }
+end
 local SNAPS = { { "latest", latest }, { "hour 1", hourly[1][2] }, { "hour 8", hourly[8][2] }, { "hour 16", hourly[16][2] } }
 local QUICK = os.getenv("SOLVER_CHECKS_QUICK") ~= nil
 if QUICK then SNAPS = { SNAPS[1] } end
@@ -642,13 +655,9 @@ end
 --     expected gold, before luck. (Crafts must not rise either.) Over all eight, and each alone.
 do
     local CTS = { 0, 50, 100, 200, 300, 500, 1000 }
-    -- the value in the file is read, not assumed: the sweep patches whatever it finds there
-    local fh = assert(io.open(H.ROOT .. "/Core/Solver.lua", "rb"))
-    local has = assert(tonumber(fh:read("*a"):match("local CRAFT_TIME = (%d+)")), "no `local CRAFT_TIME = <number>` in Core/Solver.lua")
-    fh:close()
     local once, full, crafts, per = {}, {}, {}, {}
     for i, ct in ipairs(CTS) do
-        local SW = H.newSW(settings, ct ~= has and { ["Core/Solver.lua"] = { { "local CRAFT_TIME = " .. has, "local CRAFT_TIME = " .. ct } } } or nil)
+        local SW = H.newSW(settings, craftTimePatch(ct))
         once[i], full[i], crafts[i], per[i] = 0, 0, 0, {}
         for _, prof in ipairs(PROFS) do
             local a = SW.Solver.SolveOnce(prof, H.opts(latest, 1, 300))
@@ -674,7 +683,7 @@ do
         for _, prof in ipairs(PROFS) do
             local was, now = per[i - 1][prof], per[i][prof]
             -- one profession alone: half a percent of slack, for the terms that are not gold or time
-            -- (the switch penalty is priced in the cheapest step there, which moves with CRAFT_TIME)
+            -- (the switch penalty, the margins for a recipe still to learn, the 25% floor)
             if now[2] < was[2] * 0.995 - 100 then
                 badPer[#badPer + 1] = ("%s, CRAFT_TIME %d -> %d: %s -> %s"):format(pname(prof), CTS[i - 1], CTS[i], gold(was[2]), gold(now[2]))
             end
@@ -760,13 +769,16 @@ try("an unpriced material: a last resort, the rest still priced", function()
 end)
 
 -- 14. the 25% chance floor is a penalty, not a wall (1.5.0)
+-- (prices in hundredths of a craft's worth, so the case is the same whatever CRAFT_TIME is: at a silver a
+-- craft they are the copper the comments say)
 try("the 25% chance floor is a penalty, not a wall", function()
+    local function c(x) return CRAFT_TIME > 0 and x * CRAFT_TIME / 100 or x end
     local function plan(dear)
         local prof = synth({
             R{ 1, item = 990201, yellow = 100, grey = 140, mats = { 990211, 1 } },   -- 100c; under 25% from 131
             R{ 2, item = 990202, yellow = 300, grey = 400, mats = { 990212, 1 } },   -- sure, and dear
         }, { [990201] = facts(0), [990202] = facts(0), [990211] = facts(0), [990212] = facts(0) })
-        return SYN.Solver.Solve(prof, synOpts({ [990211] = 100, [990212] = dear }, 120, 140))
+        return SYN.Solver.Solve(prof, synOpts({ [990211] = c(100), [990212] = c(dear) }, 120, 140))
     end
     -- 1000 times dearer: the low-odds recipe is still made, to its last point (a wall would stop at 130)
     local far = plan(200000)
@@ -790,6 +802,30 @@ try("of two recipes to buy, the recipe's own price counts", function()
                                                    [990391] = 1600000, [990392] = 11100 }, 265, 300))
     local ok = #route.steps == 1 and route.steps[1].spell == 2
     return ok, describe(route) .. (" cost %s"):format(gold(route.cost))
+end)
+
+-- 15b. what a craft's time is worth does not change what a switch costs (SWITCH_TIME). Two recipes, a
+--      point a craft each, so no value of CRAFT_TIME can prefer one: A at 10s is always there, B at 1s
+--      can be made from 105 to 110 only. Going over to B and back saves 6 x 9s and costs two switches -
+--      three of the cheapest step each, a craft's time counted at a silver. While the switch was priced
+--      with CRAFT_TIME itself, a craft at ten silver made those two switches dearer than the 54s, and the
+--      route stayed on A throughout (and at three silver Alchemy 1-75 stayed on Elixir of Minor Defense).
+try("a switch costs the same whatever a craft's time is worth", function()
+    local recipes = {
+        R{ 1, item = 990701, yellow = 300, grey = 400, mats = { 990711, 1 } },
+        R{ 2, item = 990702, yellow = 111, grey = 111, learn = 105, src = "t", mats = { 990712, 1 } },
+    }
+    local shapes, same, taken = {}, true, true
+    for _, ct in ipairs({ 0, 100, 300, 1000 }) do
+        local SW = H.newSW(settings, craftTimePatch(ct))
+        SW.Data.professions[9700] = { "Synthetic 9700", recipes }
+        for _, id in ipairs({ 990701, 990702, 990711, 990712 }) do SW.Data.items[id] = facts(0) end
+        local route = SW.Solver.Solve(9700, synOpts({ [990711] = 1000, [990712] = 100 }, 100, 120))
+        shapes[#shapes + 1] = describe(route)
+        if shapes[#shapes] ~= shapes[1] then same = false end
+        if spellAt(route, 105) ~= 2 or spellAt(route, 108) ~= 2 then taken = false end
+    end
+    return same and taken, same and shapes[1] or ("at 0: %s; at 100: %s; at 300: %s; at 1000: %s"):format(shapes[1], shapes[2], shapes[3], shapes[4])
 end)
 
 -- 16. what is made first is charged once: the route costs what it buys less what it sells (fix 7)

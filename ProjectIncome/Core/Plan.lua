@@ -20,6 +20,9 @@ local stale = {}      -- [prof] = the route we were showing before a re-plan sta
 -- instead (Unchanged). Left out of the string on purpose: your skill and what is in your bags, which
 -- never re-plan a route by themselves (BUYING NEVER CHANGES THE ROUTE, at the end of this file) and so
 -- must not turn a no-change event into a change either; and the route memory, which is that route.
+local failed = {}     -- [prof] = GetTime() when its route last could not be worked out (StartJob, Drive)
+local failedSaid = {} -- [prof] = true once that has been said in chat this session
+local RETRY_AFTER = 10
 local signed = {}     -- [prof] = what the route in `cache` (or `stale`) was planned from
 local again = {}      -- [prof] = true: plan again whatever the string says (AdoptSwap, Prefer, unlock)
 local Signature       -- (prof, opts) -> string; defined below, once what it reads is
@@ -87,8 +90,10 @@ local function Remember(prof, route)
     cp.lastRoute = { runs = runs, made = made }
 end
 
+local specAt = {}     -- [prof] = the specialization the route in `cache` was planned for
 local function Keep(prof, route)
     cache[prof] = route
+    specAt[prof] = Plan.Spec(prof) or false
     Remember(prof, route)
 end
 
@@ -151,7 +156,7 @@ function Plan.SetLocked(prof, on)
     else
         SW.msg("%s route |cffffd100unlocked|r: planned again at today's prices.", SW.ProfName(prof))
         again[prof] = true
-        Plan.Invalidate(prof)
+        return Plan.Invalidate(prof)        -- (which says PLAN_CHANGED itself)
     end
     SW.Fire("PLAN_CHANGED", prof)
 end
@@ -207,6 +212,7 @@ function Plan.Invalidate(prof)
     if prof then
         if cache[prof] then stale[prof] = cache[prof] end
         cache[prof] = nil
+        failed[prof] = nil
         for key, job in pairs(jobs) do
             if job.prof == prof then jobs[key] = nil end
         end
@@ -214,6 +220,7 @@ function Plan.Invalidate(prof)
         for p, route in pairs(cache) do stale[p] = route end
         wipe(cache)
         wipe(jobs)
+        wipe(failed)
     end
     if not next(jobs) then Stop() end
     SW.Fire("PLAN_CHANGED", prof)
@@ -250,10 +257,20 @@ local function Drive()
             if not ok then
                 SW.dbg("route for %s failed: %s", SW.ProfName(prof), tostring(res))
                 jobs[key] = nil
+                -- Not again on the next redraw (StartJob): the same question fails the same way, and it
+                -- used to be asked - a whole solve - every time anything drew. Said once, so a guide
+                -- that stays empty does not leave anyone guessing why.
+                failed[prof] = GetTime()
+                if not failedSaid[prof] then
+                    failedSaid[prof] = true
+                    SW.msg("could not work out the %s route (%s). /pi debug shows more; a /reload starts it afresh.",
+                        SW.ProfName(prof), tostring(res):sub(1, 120))
+                end
                 break
             end
             if coroutine.status(job.co) == "dead" then
                 jobs[key] = nil
+                if not res then failed[prof] = GetTime() end     -- no route at all: not asked again at once
                 if res then
                     Keep(prof, res)
                     stale[prof] = nil
@@ -273,6 +290,9 @@ end
 
 local function StartJob(prof, rank)
     if jobs[prof] then return end
+    -- a route that could not be worked out is tried again when something changes (Plan.Invalidate) or
+    -- after a while, not on every redraw
+    if failed[prof] and GetTime() - failed[prof] < RETRY_AFTER then return end
     local opts = Plan.Options(prof, rank)
     local sig = Signature(prof, opts)
     if Unchanged(prof, rank, sig) then return end     -- the route we had is back in the cache
@@ -297,8 +317,7 @@ local LUCK_SAYS = {
 function SW.SetLuck(luck)
     if not LUCK_SAYS[luck] or SW.Settings().luck == luck then return end
     SW.Settings().luck = luck
-    Plan.Invalidate()
-    SW.Fire("PLAN_CHANGED")
+    Plan.Invalidate()                    -- (which says PLAN_CHANGED itself)
     SW.msg("planning for %s.", LUCK_SAYS[luck])
 end
 
@@ -334,8 +353,6 @@ function Plan.Options(prof, from)
         to = SW.Target(prof),            -- was SW.Ceiling(prof)
         breaks = breaks,
         colors = db.colors,
-        -- no real market data: the cheapest route should not be decided to the copper on invented prices
-        pricesAreGuesses = SW.Prices.Status() == "none" or SW.Prices.Status() == "stale",
         known = cp.known,
         -- recorded trainer visits first, then what the special trainers are known to ask
         learnRanks = setmetatable({}, { __index = function(_, spell)
@@ -1620,6 +1637,19 @@ for _, ev in ipairs({ "RECIPES_CHANGED", "TRAINER_FACTS", "PRICES_CHANGED", "COL
         if type(prof) == "number" then Plan.Invalidate(prof) else Plan.Invalidate() end
     end)
 end
+-- A specialization first seen at a trainer (Trainer.lua writes the name it read) opens that
+-- specialization's recipes to the route, and nothing said so: the trainer only announces new learn ranks.
+SW.Listen("TRAINER_CHANGED", function()
+    local changed
+    for prof in pairs(cache) do
+        if specAt[prof] ~= nil and specAt[prof] ~= (Plan.Spec(prof) or false) then
+            changed = changed or {}
+            changed[#changed + 1] = prof
+        end
+    end
+    -- (afterwards: invalidating can plan again, and that writes into the table being walked)
+    for _, prof in ipairs(changed or {}) do Plan.Invalidate(prof) end
+end)
 -- A tool arriving in (or leaving) the bags changes which recipes are possible.
 -- Picking things up shouldn't re-plan constantly: only when the set of tools, or of materials we have
 -- enough of, actually changes - and then at most once every few seconds.

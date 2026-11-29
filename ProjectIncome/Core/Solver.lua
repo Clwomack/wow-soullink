@@ -122,17 +122,23 @@ local GUESSED_MARKUP = 0.40      -- ...and we are only GUESSING you can learn it
 -- That table is why it was a silver until 1.6: doubling it seemed to buy 51 crafts for 5 gold. But
 -- those numbers came out of a planner that padded and double-counted after its search (1.6 in the
 -- CHANGELOG), which is also why 50 looked cheaper than 0. Measured again on the repaired solver:
--- every profession from 1 to 300, the prices of 2026-11-29, the game's own options, before luck:
---     0     626.97g  7847 crafts       250   640.93g  4039 crafts
---     50    631.88g  4487 crafts       300   642.47g  3993 crafts  <- here
---     100   633.54g  4232 crafts       400   648.47g  3944 crafts
---     200   635.65g  4147 crafts       1000  687.45g  3528 crafts
--- (crafts count the bolts and bars made on the way: tests/solver_table.lua prints it). Gold now only
--- rises and crafts only fall, so the question is what a craft is worth. From 100 to 300 a craft
--- saved costs two to five silver - 239 crafts for 9 gold over the eight professions. Past 300 it is
--- six to twelve: the next 49 crafts cost 6 gold. Three silver is the last step before the price of
--- a craft doubles, and that is what BALANCED means here: the cheapest steps, until a craft saved
--- would cost more than that.
+-- every profession from 1 to 300, the game's own options, before luck, the average over 24 hours of
+-- prices (2026-11-28 and 29; `tests/solver_table.lua game hours` prints it):
+--     0     670.53g  6556 crafts       300   692.25g  3879 crafts  <- here
+--     50    677.04g  4480 crafts       400   697.62g  3755 crafts
+--     100   680.15g  4158 crafts       500   701.09g  3702 crafts
+--     200   684.18g  4038 crafts       1000  717.49g  3546 crafts
+-- (crafts count the bolts and bars made on the way). Gold now only rises and crafts only fall, so the
+-- question is what a craft is worth. Up to a silver they come off for next to nothing: 2,398 crafts
+-- for 9.6 gold. From there each one costs real silver, and more the further it goes: 3.4 a craft from
+-- 100 to 200, 5.1 to 300, 4.3 to 400, 6.5 to 500, nine and more past 600. There is no knee in that to
+-- read a value off. One hour's prices do show one - on those of 2026-11-29 a craft costs three silver
+-- up to 400 and nine after - but the next hour's show it somewhere else, and the average shows none.
+-- So three silver is a judgement, and this is what it buys against a silver: 279 crafts of 4,158 for
+-- 12 gold of 680; and counted as the list is bought, with the allowance for average luck (which
+-- shrinks as the chancy crafts go), 394 crafts for under 5 gold. That is what BALANCED means here:
+-- the cheapest steps, but not at any number of crafts.
+-- What a switch costs does not move with it (SWITCH_TIME, above).
 local CRAFT_TIME = 300
 -- STABLE. Two recipes within a few percent of each other trade places every time the auction house
 -- moves, and a route that reads differently each hour is not one a player can follow. So the route

@@ -273,6 +273,16 @@ SW.On("AUCTION_HOUSE_CLOSED", function()
         scanToken = scanToken + 1
         SW.Fire("SCAN_STATE")
     end
+    -- NEW PRICES FROM ELSEWHERE REACH THE PLAN TOO. PRICES_CHANGED was only ever fired by our own scan
+    -- (Finish, above), so a route planned at login kept that morning's prices all session while
+    -- Auctionator - asked first, for what it saw today - or TSM learned new ones at the auction house:
+    -- the list's total stayed at the login figure (Tailoring 480g shown where the prices now in use
+    -- made it 571g) while the alternatives beside it were priced afresh, until something unrelated
+    -- planned again. Leaving the auction house now says so, once, for whatever scanned there. Not
+    -- while it is open: a list that moves under the cursor as you buy from it is worse than one a
+    -- few minutes old. It costs no planning when no price the route reads has moved (Plan.lua, NOTHING
+    -- CHANGED, NOTHING MOVES), and a locked route only costs itself again.
+    SW.Debounce("pricesElsewhere", 2, function() SW.Fire("PRICES_CHANGED") end)
 end)
 
 -- ---------------------------------------------------------------------------

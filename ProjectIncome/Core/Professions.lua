@@ -37,6 +37,21 @@ function P.ScanRanks()
         if SW.PROFESSIONS[id] then
             local p = SW.CharProf(id)
             if has then
+                -- TAKEN UP AGAIN. Dropping a profession cleared what was known (below) and left the
+                -- rest: back at skill 1 the guide showed the old gold as "spent", the old crafts as
+                -- made, the old target, and a lock on a route that no longer exists. Those start over -
+                -- but only when the skill really came back lower than it left. A skill line that was
+                -- merely unreadable for a moment comes back as it was, and nothing is touched.
+                if p.droppedAt then
+                    if s.rank < p.droppedAt then
+                        p.journey, p.locked, p.target, p.from = nil, nil, nil, nil
+                        p.lastRoute, p.active, p.prefer, p.specName = nil, nil, nil, nil
+                        local made = SW.CharDB().made
+                        if made then made[id] = nil end
+                        if SW.Plan and SW.Plan.Invalidate then SW.Plan.Invalidate(id) end
+                    end
+                    p.droppedAt = nil
+                end
                 if not p.has or p.rank ~= s.rank or p.max ~= s.maxRank then
                     p.has, p.rank, p.max = true, s.rank, s.maxRank or 0
                     changed = true
@@ -57,6 +72,7 @@ function P.ScanRanks()
                 -- P.Knows falls back to this table when the client says no, so a leftover entry would
                 -- claim they still know recipes they have to train all over again if they take the
                 -- profession back up - and the guide would skip those steps.
+                p.droppedAt = math.max(p.droppedAt or 0, p.rank or 0)     -- see TAKEN UP AGAIN, above
                 p.has, p.rank, p.known = nil, 0, {}
                 changed = true
             end

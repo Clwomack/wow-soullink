@@ -657,22 +657,26 @@ return function(T)
         return bag:result("24 routes reach 300 with a full cost")
     end)
 
-    -- THE RATCHET. What 1.5.3's routes cost on tests/prices/latest.lua, "game" options, skill 1-300: the gold
-    -- with each step at its average crafts, plus a silver a craft (the solver's own measure, CRAFT_TIME).
+    -- THE RATCHET. What 1.5.3's routes take on tests/prices/latest.lua, "game" options, skill 1-300: the gold
+    -- with each step at its average crafts, and those crafts. The two are weighed by the measure of the
+    -- solver under test - gold plus ITS CRAFT_TIME a craft - so the ratchet asks the same question whatever
+    -- a craft is worth: is 1.5.3's route, judged as this solver judges routes, the cheaper one?
+    -- (With a craft at a silver, as in 1.5.3, the sums are the ones this table held as single numbers:
+    -- 70631, 2070059, 728662, 225944, 70447, 4285285, 353897, 561367.)
     -- A solver that plans a dearer way to 300 on the same prices fails here. When a change makes the routes
     -- cheaper, lower these to the new numbers (the test prints them with -v); raising one needs a reason
     -- written beside it.
-    local BASELINE = {       -- copper; 1.5.3 under lua5.1 and LuaJIT alike
-        [129] = 70631,       -- First Aid
-        [164] = 2070059,     -- Blacksmithing
-        [165] = 728662,      -- Leatherworking
-        [171] = 225944,      -- Alchemy
-        [185] = 70447,       -- Cooking
-        [197] = 4285285,     -- Tailoring
-        [202] = 353897,      -- Engineering
-        [333] = 561367,      -- Enchanting
+    local BASELINE = {       -- { copper, crafts }; 1.5.3 under lua5.1 and LuaJIT alike
+        [129] = { 31589.34, 390.4151 },       -- First Aid
+        [164] = { 2021255.77, 488.0370 },     -- Blacksmithing
+        [165] = { 692535.67, 361.2587 },      -- Leatherworking
+        [171] = { 186801.08, 391.4301 },      -- Alchemy
+        [185] = { 35005.96, 354.4088 },       -- Cooking
+        [197] = { 4150115.24, 1351.7009 },    -- Tailoring
+        [202] = { 305794.31, 481.0293 },      -- Engineering
+        [333] = { 523851.34, 375.1587 },      -- Enchanting
     }
-    test("c150.cheapest", "The routes are no dearer than 1.5.3's on the same prices (gold at average crafts plus a silver a craft): 2% in all, 10% for any one profession",
+    test("c150.cheapest", "The routes are no dearer than 1.5.3's on the same prices (gold at average crafts plus what the solver says a craft is worth): 2% in all, 10% for any one profession",
         "CHANGELOG 1.5.0 'One route ... the cheapest one', 'Big savings in crafts for next to nothing are taken'", function()
         local bag = T.bag(9)
         local total, was, parts = 0, 0, {}
@@ -683,9 +687,10 @@ return function(T)
             if not gold then
                 bag:add("%s: no full cost", T.profName(prof))
             else
-                local weight = gold + 100 * crafts
-                parts[#parts + 1] = ("[%d] = %.0f"):format(prof, weight)
-                local base = BASELINE[prof]
+                local CT = T.CRAFT_TIME
+                local weight = gold + CT * crafts
+                parts[#parts + 1] = ("[%d] = { %.2f, %.4f }"):format(prof, gold, crafts)
+                local base = BASELINE[prof] and BASELINE[prof][1] + CT * BASELINE[prof][2]
                 if base then
                     total, was = total + weight, was + base
                     if weight > base * 1.10 then
@@ -697,7 +702,7 @@ return function(T)
         end
         if was == 0 then return nil, "no baseline yet: " .. table.concat(parts, ", ") end
         if total > was * 1.02 then bag:add("all professions: %.0f against 1.5.3's %.0f (+%.1f%%)", total, was, 100 * (total / was - 1)) end
-        return bag:result(("%.1f%% of 1.5.3's cost { %s }"):format(100 * total / was, table.concat(parts, ", ")))
+        return bag:result(("%.1f%% of 1.5.3's cost at %dc a craft { %s }"):format(100 * total / was, T.CRAFT_TIME, table.concat(parts, ", ")))
     end)
 
     ------------------------------------------------------------------------------------------ 1.5.1
@@ -735,34 +740,82 @@ return function(T)
 
     ------------------------------------------------------------------------------------------ 1.4.x
 
-    test("c143.mageweave", "Tailoring from 135 makes its Bolts of Mageweave first at 140-150, inside a step, when the auction house is only a silver cheaper",
+    test("c143.mageweave", "Bolts of Mageweave are found at 140-150, inside a step, and made first there when that is the cheaper way by gold and a craft's time - also with the auction house a little under their cloth",
         "CHANGELOG 1.4.3 'Bolts of Mageweave are back', 'Made first when it pays'", function()
         local prof = 197
         local MCLOTH, MBOLT = L.itemId("Mageweave Cloth"), L.itemId("Bolt of Mageweave")
-        local p = L.copy(market)
-        p[MBOLT] = 5 * p[MCLOTH] - 100          -- the changelog's situation: a bolt about a silver under its cloth
-        local r = game(prof, p, 135, 300, nil, "from 135, bolt a silver under its cloth")
-        local uses = 0
-        for _, s in ipairs(r.steps) do
-            if not (s.madeFor and s.item == MBOLT) then
-                for _, m in ipairs(s.mats or {}) do if m.id == MBOLT then uses = uses + (m.count or 0) end end
-                for _, m in ipairs(s.make or {}) do if m.item == MBOLT then uses = uses + 1 end end
+        local bag = T.bag(6)
+        local function uses(r)
+            local n = 0
+            for _, s in ipairs(r.steps) do
+                if not (s.madeFor and s.item == MBOLT) then
+                    for _, m in ipairs(s.mats or {}) do if m.id == MBOLT then n = n + (m.count or 0) end end
+                    for _, m in ipairs(s.make or {}) do if m.item == MBOLT then n = n + 1 end end
+                end
             end
+            return n
         end
-        if uses == 0 then return nil, "no step of the route from 135 uses Bolt of Mageweave at these prices: " .. L.shape(r):sub(1, 100) end
-        local step = L.madeFirst(r, MBOLT)
-        if not step then
-            return false, ("the route uses %d Bolts of Mageweave and makes none first (buys %s): %s"):format(uses,
-                tostring(L.shopping(r)[MBOLT]), L.shape(r):sub(1, 120))
+        -- the bolt step where the changelog has it: opening inside the route (the bolt gives skill from 140 to
+        -- 150 only, in the middle of "135-150 Small Silk Pack"), not through the trainer visit, the cloth on the list
+        local function inside(what, r)
+            local step = L.madeFirst(r, MBOLT)
+            if not step then
+                bag:add("%s: the route uses %d Bolts of Mageweave and makes none first (buys %s): %s", what, uses(r),
+                    tostring(L.shopping(r)[MBOLT]), L.shape(r):sub(1, 110))
+                return nil
+            end
+            if step.from <= 135 then bag:add("%s: the bolt step starts at %d, not inside the route", what, step.from) end
+            if step.to > 150 then bag:add("%s: the bolt step runs to %d, through the trainer visit", what, step.to) end
+            if (L.shopping(r)[MBOLT] or 0) > 0 then bag:add("%s: the list still buys %d bolts", what, L.shopping(r)[MBOLT]) end
+            if not L.stepAt(r, step.from - 1) then bag:add("%s: nothing covers the ranks before the bolt step", what) end
+            return step
         end
-        local bag = T.bag()
-        if step.from <= 135 then bag:add("the bolt step starts at %d, not inside the route", step.from) end
-        if step.to > 150 then bag:add("the bolt step runs to %d, through the trainer visit", step.to) end
-        if (L.shopping(r)[MBOLT] or 0) > 0 then bag:add("the list still buys %d bolts", L.shopping(r)[MBOLT]) end
-        local before = L.stepAt(r, step.from - 1)
-        if not before then bag:add("nothing covers the ranks before the bolt step") end
-        return bag:result(("%d-%d Bolt of Mageweave x%d made first for %d used later (bolt %dc, 5 cloth %dc)"):format(step.from, step.to,
-            step.crafts, uses, p[MBOLT], 5 * p[MCLOTH]))
+        -- what a route takes by the solver's own measure: gold with each step at its average crafts, and its
+        -- CRAFT_TIME a craft (the route's own expected figures where it has them; 1.5.3 has not)
+        local function measure(r, p, extra)
+            local gold, crafts = r.expectedCost, r.expectedCasts
+            if not (gold and crafts) then
+                local SW = T.SW("game")
+                gold, crafts = L.expectedCost({ SW = SW, prof = prof, opts = L.gameOpts(SW, prof, p, 135, 300, extra), route = r })
+            end
+            return gold and gold + T.CRAFT_TIME * crafts
+        end
+
+        -- 1. "It now looks at every rank." A bolt dearer at auction than its cloth is made in any case, so
+        -- making them while they still give skill costs nothing more, whatever a craft is worth: made first.
+        local p = L.copy(market)
+        p[MBOLT] = 5 * p[MCLOTH] + 100
+        local r = game(prof, p, 135, 300, nil, "from 135, bolt a silver over its cloth")
+        if uses(r) == 0 then return nil, "no step of the route from 135 uses Bolt of Mageweave at these prices: " .. L.shape(r):sub(1, 100) end
+        local over = inside("bolt a silver over its cloth", r)
+
+        -- 2. "Made first when it pays, even when the auction house is a little cheaper": the changelog's
+        -- situation, a bolt about a silver UNDER its cloth. Every bolt made is then a craft the route would not
+        -- otherwise make, some eighty of them for the ten points bolts give - so whether they are made first
+        -- turns on what a craft is worth (at a silver, as in 1.4.3, they are; at three they are bought). What
+        -- has to hold at any value is the weighing: "made first where that costs less than the crafts it
+        -- replaces". So the other way is planned as well - with the cloth in hand the bolts are made first
+        -- whatever one costs (1.5.3, What you hold is used), and nothing else is different - and the route has
+        -- to be the cheaper of the two by the solver's own measure (to a quarter of a percent: it decides on an
+        -- estimate of the crafts replaced).
+        p = L.copy(market)
+        p[MBOLT] = 5 * p[MCLOTH] - 100
+        local holding = { held = { [MCLOTH] = 5000 } }
+        local own = game(prof, p, 135, 300, nil, "from 135, bolt a silver under its cloth")
+        local held = game(prof, p, 135, 300, holding, "from 135, bolt a silver under its cloth, the cloth held")
+        local forced = inside("bolt a silver under its cloth, the cloth for them held", held)
+        local mine = L.madeFirst(own, MBOLT)
+        if mine then inside("bolt a silver under its cloth", own) end
+        local a, b = measure(own, p), measure(held, p, holding)
+        if not (a and b) then
+            bag:add("bolt a silver under its cloth: a route without a full cost (%s, %s)", tostring(a), tostring(b))
+        elseif forced and a > b * 1.0025 then
+            bag:add("bolt a silver under its cloth: the route %s (%s by gold and %dc a craft) where making them first comes to %s",
+                mine and ("makes " .. mine.crafts .. " first") or "buys its bolts", L.gold(a), T.CRAFT_TIME, L.gold(b))
+        end
+        return bag:result(("a silver over its cloth: %s; a silver under: %s (%s by gold and %dc a craft; made first %s)"):format(
+            over and ("%d-%d x%d made first"):format(over.from, over.to, over.crafts) or "?",
+            mine and ("%d-%d x%d made first"):format(mine.from, mine.to, mine.crafts) or "bought", L.gold(a), T.CRAFT_TIME, L.gold(b)))
     end)
 
     test("c142.leather", "Leather is bought (or skinned), never made from scraps or lighter leather - even with scraps at a copper and leather five times its price",
