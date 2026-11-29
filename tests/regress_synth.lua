@@ -4,11 +4,22 @@
 -- house. Recipes are L.R{ spell, item = , yellow = , grey = , mats = { item, count, ... }, ... } (see
 -- tests/regress_lib.lua); every route is planned with the options tests/run_routes.lua uses unless said.
 -- The arithmetic each case relies on is in the comment beside it: a craft's weight is its gold plus
--- CRAFT_TIME (100c) per craft, divided by its chance of a point.
+-- CRAFT_TIME per craft, divided by its chance of a point.
+-- WHAT A CRAFT IS WORTH is the solver's to say, not this file's. CRAFT_TIME was a silver through 1.5.3 and
+-- these cases were written in it ("KNOWN 100c + time = 200"); at another value the same prices are another
+-- situation, and a case can pass or fail for a reason that has nothing to do with what it guards. So where
+-- a case weighs gold against crafts its prices go through c(): hundredths of a craft's worth. c(100) is one
+-- craft's time in gold, the comments' arithmetic reads the same at any CRAFT_TIME, and at a silver a craft
+-- c(x) is x copper - the cases exactly as they were written. Cases that compare gold with gold over the
+-- same crafts, or what a switch costs (that has a silver of its own, the solver's SWITCH_TIME), stay in
+-- plain copper.
 return function(T)
     local L = T.L
     local R = L.R
     local test = T.test
+    local CT = T.CRAFT_TIME
+    -- (a solver whose crafts are worth nothing has nothing to scale by: its cases stay in copper)
+    local function c(x) return CT > 0 and x * CT / 100 or x end
 
     local function facts(sell, vendor) return { vendor or 0, sell or 0, 20, false, 1 } end
 
@@ -70,15 +81,17 @@ return function(T)
             return plan({
                 N("SURE", R{ 1, item = 901, yellow = 300, grey = 400, mats = { 911, 1 } }),      -- a point a craft
                 N("HALF", R{ 2, item = 902, yellow = 1, grey = 201, mats = { 912, 1 } }),         -- about one in two here
-            }, { [911] = fast, [912] = 10 }, 100, 110)
+            }, { [911] = c(fast), [912] = c(10) }, 100, 110)
         end
-        -- SURE at 40c: 10 crafts, 400c. HALF at 10c: about 21 crafts, 210c. Eleven crafts saved for 190c: taken.
+        -- (prices in hundredths of a craft's worth: see c() at the top)
+        -- SURE at 40: 10 crafts, 400. HALF at 10: about 21 crafts, 210. Eleven crafts saved for 190, not two
+        -- crafts' worth: taken.
         local r, names = case(40)
-        if not only(r, names, "SURE", 100, 110) then bag:add("11 crafts saved for 1s90c are not taken: %s", show(r, names)) end
-        -- SURE at 20s a craft: 200s against 2s10c to save eleven crafts: not taken.
+        if not only(r, names, "SURE", 100, 110) then bag:add("11 crafts saved for the worth of 1.9 crafts are not taken: %s", show(r, names)) end
+        -- SURE at 2000 a craft: 20000 against 210 to save eleven crafts: not taken.
         r, names = case(2000)
-        if not only(r, names, "HALF", 100, 110) then bag:add("pays 198s to save 11 crafts: %s", show(r, names)) end
-        return bag:result("10 sure crafts at 40c beat ~21 at 10c; at 20s each they do not")
+        if not only(r, names, "HALF", 100, 110) then bag:add("pays the worth of 198 crafts to save 11: %s", show(r, names)) end
+        return bag:result("10 sure crafts at 0.4 of a craft's worth beat ~21 at 0.1; at 20 crafts' worth each they do not")
     end)
 
     test("syn.selfpay", "A craft that pays for itself counts as free, never as a gain: of two that sell above their materials the surer is made",
@@ -154,15 +167,16 @@ return function(T)
             return plan({
                 N("LOW", R{ 1, item = 901, yellow = 60, grey = 110, mats = { 911, 1 } }),       -- 10% at 105
                 N("HIGH", R{ 2, item = 902, yellow = 300, grey = 400, mats = { 912, 1 } }),
-            }, { [911] = 100, [912] = high }, 105, 106)
+            }, { [911] = c(100), [912] = c(high) }, 105, 106)
         end
-        -- LOW: (100c + 100c) / 10% = 20s a point; under the floor that counts 2.5 times, 50s. HIGH at 30s wins...
+        -- (hundredths of a craft's worth) LOW: (100 + 100 of time) / 10% = 2000 a point; under the floor that
+        -- counts 2.5 times, 5000. HIGH at 3000 (3100 with its time) wins: without the penalty LOW would...
         local r, names = case(3000)
-        if at(r, names, 105) ~= "HIGH" then bag:add("no penalty: a 10%% recipe at 20s a point beats a sure one at 31s (%s)", show(r, names)) end
-        -- ...and at 10g a point LOW wins: a penalty, not a wall.
+        if at(r, names, 105) ~= "HIGH" then bag:add("no penalty: a 10%% recipe at 20 crafts' worth a point beats a sure one at 31 (%s)", show(r, names)) end
+        -- ...and at 100000 a point LOW wins: a penalty, not a wall.
         r, names = case(100000)
-        if at(r, names, 105) ~= "LOW" then bag:add("a wall: the 10%% recipe is refused against 10g a point (%s)", show(r, names)) end
-        return bag:result("a 10% recipe loses to 31s a point and beats 10g a point")
+        if at(r, names, 105) ~= "LOW" then bag:add("a wall: the 10%% recipe is refused against a thousand crafts' worth a point (%s)", show(r, names)) end
+        return bag:result("a 10% recipe (20 crafts' worth a point) loses to a sure one at 31 and beats one at 1001")
     end)
 
     test("syn.madecrafts", "Things you make count as crafts: a recipe eating four made parts is not planned as one craft, and bought parts cost no crafts",
@@ -173,30 +187,32 @@ return function(T)
                 N("A", R{ 1, item = 901, yellow = 300, grey = 400, mats = { 921, 4 } }),          -- four X a craft
                 N("X", R{ 2, item = 921, yellow = 0, grey = 1, mats = { 912, 1 } }),               -- X: 10c, no skill
                 N("B", R{ 3, item = 903, yellow = 300, grey = 400, mats = { 913, 1 } }),
-            }, { [912] = 10, [913] = 340, [921] = ah }, 100, 110)
+            }, { [912] = c(10), [913] = c(340), [921] = ah and c(ah) }, 100, 110)
         end
-        -- X made: A is 40c and five crafts, 540 a point; B is 340c and one craft, 440. As one craft A would be 140.
+        -- (hundredths of a craft's worth) X made: A is 40 and five crafts, 540 a point; B is 340 and one craft,
+        -- 440. As one craft A would be 140.
         local r, names = case(nil)
         if not only(r, names, "B", 100, 110) then bag:add("with X made by hand A is planned as if it were one craft: %s", show(r, names)) end
-        -- X for 9c at auction: A is 36c and one craft.
+        -- X for 9 at auction: A is 36 and one craft.
         r, names = case(9)
-        if not only(r, names, "A", 100, 110) then bag:add("with X at 9c on the auction house A is not taken: %s", show(r, names)) end
+        if not only(r, names, "A", 100, 110) then bag:add("with X on the auction house for less than its materials A is not taken: %s", show(r, names)) end
         local list = L.shopping(r)
         if (list[921] or 0) ~= 4 * (r.crafts or 0) then bag:add("the list does not buy the X (%s for %s crafts)", tostring(list[921]), tostring(r.crafts)) end
-        return bag:result("four made parts weigh five crafts; bought at 9c they weigh one")
+        return bag:result("four made parts weigh five crafts; bought for a little less they weigh one")
     end)
 
-    test("syn.madecrafts.buy", "...and a part the auction house sells for a copper more than its materials is bought, not made at a silver of time each",
+    test("syn.madecrafts.buy", "...and a part the auction house sells for a little more than its materials is bought, not made at a craft's time each",
         "CHANGELOG 1.5.0 'it no longer makes 244 Linen bolts to save a few copper on bolts the auction house sells'", function()
-        -- X: 10c to make, 11c to buy. A with bought X is 44c and one craft (144 a point); B is 340c (440 a point).
+        -- (hundredths of a craft's worth) X: 10 to make, 11 to buy. A with bought X is 44 and one craft (144 a
+        -- point); B is 340 (440 a point). Made, the four X are four crafts: 540 a point.
         local r, names = plan({
             N("A", R{ 1, item = 901, yellow = 300, grey = 400, mats = { 921, 4 } }),
             N("X", R{ 2, item = 921, yellow = 0, grey = 1, mats = { 912, 1 } }),
             N("B", R{ 3, item = 903, yellow = 300, grey = 400, mats = { 913, 1 } }),
-        }, { [912] = 10, [913] = 340, [921] = 11 }, 100, 110)
-        if not only(r, names, "A", 100, 110) or (r.knownCost or 1e9) > 1000 then
-            return false, ("X costs 10c made, 11c bought: the route is %s (%s) where A with bought X is 440c; at 9c it is A for 360c")
-                :format(show(r, names), L.gold(r.knownCost))
+        }, { [912] = c(10), [913] = c(340), [921] = c(11) }, 100, 110)
+        if not only(r, names, "A", 100, 110) or (r.knownCost or 1e9) > c(1000) then
+            return false, ("X costs %.0fc made, %.0fc bought: the route is %s (%s) where A with bought X is %.0fc; with X at %.0fc it is A for %.0fc")
+                :format(c(10), c(11), show(r, names), L.gold(r.knownCost), c(440), c(9), c(360))
         end
         return true, show(r, names)
     end)
@@ -220,7 +236,8 @@ return function(T)
     test("syn.sticky", "The remembered recipe holds against one a little cheaper, gives way to one a fifth cheaper - and to one that needs no more of any material",
         "CHANGELOG 1.5.0 'A stable route', 1.5.3 'Never stable at a loss'; Solver STABLE, NEVER STABLE AT A LOSS", function()
         local bag = T.bag()
-        -- W (remembered): X 100c + Y 15c = 115c, 215 with its time. The other recipe is in a group of its own.
+        -- (hundredths of a craft's worth) W (remembered): X 100 + Y 15 = 115, 215 with its time. The other
+        -- recipe is in a group of its own.
         local function case(otherMats, prices)
             local recipes = {
                 N("W", R{ 1, item = 901, yellow = 300, grey = 400, mats = { 911, 1, 912, 1 } }),
@@ -231,13 +248,13 @@ return function(T)
             return plan(recipes, prices, 100, 120, { previous = previous, previousMade = {}, previousMakes = {} })
         end
         -- another material, 8% cheaper all told (198 against 215): the route holds
-        local r, names = case({ 913, 1 }, { [911] = 100, [912] = 15, [913] = 98 })
+        local r, names = case({ 913, 1 }, { [911] = c(100), [912] = c(15), [913] = c(98) })
         if not only(r, names, "W", 100, 120) then bag:add("an 8%% saving swaps the remembered recipe: %s", show(r, names)) end
         -- another material, 37% cheaper (135 against 215): the route swaps
-        r, names = case({ 913, 1 }, { [911] = 100, [912] = 15, [913] = 35 })
+        r, names = case({ 913, 1 }, { [911] = c(100), [912] = c(15), [913] = c(35) })
         if not only(r, names, "C", 100, 120) then bag:add("a 37%% saving does not swap it: %s", show(r, names)) end
         -- the same X and no Y, 7% cheaper (200 against 215): needs no more of anything, as sure - never held
-        r, names = case({ 911, 1 }, { [911] = 100, [912] = 15 })
+        r, names = case({ 911, 1 }, { [911] = c(100), [912] = c(15) })
         if not only(r, names, "C", 100, 120) then bag:add("held to a recipe that needs an extra material for nothing: %s", show(r, names)) end
         return bag:result("holds at 8% cheaper, swaps at 37%, and at once for a recipe using a subset of the materials")
     end)
@@ -253,15 +270,15 @@ return function(T)
             return plan({
                 N("KNOWN", R{ 1, item = 901, yellow = 300, grey = 400, mats = { 911, 1 } }),
                 N("NEW", R{ 2, item = 902, yellow = 301, grey = 400, learn = learn, src = "t", mats = { 912, 1 } }),
-            }, { [911] = 100, [912] = price }, from, from + 10, o)
+            }, { [911] = c(100), [912] = c(price) }, from, from + 10, o)
         end
-        -- KNOWN 100c + time = 200. NEW at 85c: 185 x 1.15 = 213: not worth the trip.
+        -- (hundredths of a craft's worth) KNOWN 100 + time = 200. NEW at 85: 185 x 1.15 = 213: not worth the trip.
         local r, names = case(85, 1, 100)
-        if not only(r, names, "KNOWN", 100, 110) then bag:add("sent to a trainer for 15c a craft: %s", show(r, names)) end
-        -- NEW at 20c: 120 x 1.15 = 138: taken.
+        if not only(r, names, "KNOWN", 100, 110) then bag:add("sent to a trainer for a craft 7%% lighter (gold and time): %s", show(r, names)) end
+        -- NEW at 20: 120 x 1.15 = 138: taken.
         r, names = case(20, 1, 100)
         if not only(r, names, "NEW", 100, 110) then bag:add("a recipe at a fifth of the price is not taken: %s", show(r, names)) end
-        -- NEW at 55c, requirement unknown (a guess): 155 x 1.40 = 217: not taken ...
+        -- NEW at 55, requirement unknown (a guess): 155 x 1.40 = 217: not taken ...
         r, names = case(55, 0, 280)
         if not only(r, names, "KNOWN", 280, 290) then bag:add("a guessed requirement is trusted like a known one: %s", show(r, names)) end
         -- ... and with the trainer's own word for it: 155 x 1.15 = 178: taken.
@@ -272,7 +289,8 @@ return function(T)
 
     test("syn.markup.group", "...and the same margin holds between two interchangeable recipes: a copper cheaper is no reason to visit a trainer",
         "Solver UNLEARNED_MARKUP 'nine crafts of something unlearned beat ten crafts of something in the spellbook'", function()
-        -- the same skill, colours and tools: one group. KNOWN 100c (200 with time); NEW 99c, x 1.15 = 229.
+        -- the same skill, colours and tools: one group. KNOWN 100c, NEW 99c: with the 15% for the trip NEW
+        -- weighs more whatever a craft's time is worth (99 x 1.15 > 100, and the time counts 1.15 times too).
         local r, names = plan({
             N("KNOWN", R{ 1, item = 901, yellow = 300, grey = 400, learn = 1, src = "t", mats = { 911, 1 } }),
             N("NEW", R{ 2, item = 902, yellow = 300, grey = 400, learn = 1, src = "t", mats = { 912, 1 } }),
@@ -349,9 +367,10 @@ return function(T)
         local function case(withSafe, from)
             local recipes = { N("EARLY", R{ 2, item = 902, yellow = 100, grey = 110, learn = 0, src = "t", mats = { 912, 1 } }) }
             if withSafe then recipes[2] = N("SAFE", R{ 1, item = 901, yellow = 300, grey = 400, mats = { 911, 1 } }) end
-            return plan(recipes, { [911] = 1000, [912] = 1 }, from, 100)
+            return plan(recipes, { [911] = c(1000), [912] = c(1) }, from, 100)
         end
-        -- SAFE costs a thousand times as much and gives skill: EARLY still waits for 90
+        -- SAFE costs a thousand times as much (ten crafts' worth against a hundredth) and gives skill: EARLY
+        -- still waits for 90
         local r, names = case(true, 80)
         for rank = 80, 89 do
             if at(r, names, rank) == "EARLY" then bag:add("EARLY (estimated 90) is planned at %d although SAFE gives skill there: %s", rank, show(r, names)) break end
@@ -436,7 +455,9 @@ return function(T)
     test("syn.switch", "Changing recipe costs about three skill points: two points a little cheaper are not worth two changes, a real saving is",
         "Solver SWITCH_PENALTY 'switching recipe costs as much as ~3 skill points (fewer, longer steps)'", function()
         local bag = T.bag()
-        -- A 1s (2s a point with its time), B 50c (1s50c): 1s saved over two points, against two changes of recipe
+        -- A 1s, B 50c: 1s saved over two points, against two changes of recipe - each three times the cheapest
+        -- step there with a craft's time at a silver (the solver's SWITCH_TIME, whatever CRAFT_TIME is): 4s50c
+        -- to change to B, 6s to change back
         local r, names = switchCase(100, 50)
         if #r.steps ~= 1 or not only(r, names, "A", 100, 110) then bag:add("a recipe 50c cheaper for two points cuts the run in three: %s", show(r, names)) end
         -- A 50s: B saves 49s50c a point
@@ -652,19 +673,20 @@ return function(T)
     test("syn.prefer.floor", "...and the 25% floor does not hold a chosen recipe back: it decides what is recommended, never what a player may make",
         "Solver CHANCE_FLOOR 'unless they asked for this one ... A choice outranks our judgement about the odds'", function()
         local bag = T.bag()
-        -- LOW1 and LOW2 are interchangeable, 10% at 105: 20s and 21s a point, 50s and 52s under the floor. HIGH: 31s.
+        -- (hundredths of a craft's worth) LOW1 and LOW2 are interchangeable, 10% at 105: 2000 and 2100 a point,
+        -- 5000 and 5250 under the floor. HIGH: 3100.
         local function case(prefer)
             return plan({
                 N("LOW1", R{ 1, item = 901, yellow = 60, grey = 110, mats = { 911, 1 } }),
                 N("LOW2", R{ 2, item = 902, yellow = 60, grey = 110, mats = { 913, 1 } }),
                 N("HIGH", R{ 3, item = 903, yellow = 300, grey = 400, mats = { 912, 1 } }),
-            }, { [911] = 100, [913] = 110, [912] = 3000 }, 105, 106, { prefer = prefer })
+            }, { [911] = c(100), [913] = c(110), [912] = c(3000) }, 105, 106, { prefer = prefer })
         end
         local r, names = case(nil)
-        if at(r, names, 105) ~= "HIGH" then bag:add("nothing chosen: the 10%% recipe is recommended over a sure one at 31s (%s)", show(r, names)) end
+        if at(r, names, 105) ~= "HIGH" then bag:add("nothing chosen: the 10%% recipe is recommended over a sure one at 31 crafts' worth (%s)", show(r, names)) end
         r, names = case({ [2] = true })
-        if at(r, names, 105) ~= "LOW2" then bag:add("LOW2 chosen by the player (21s a point against 31s) is refused for its odds: %s", show(r, names)) end
-        return bag:result("unchosen, a 10% recipe loses to 31s a point; chosen, it is planned")
+        if at(r, names, 105) ~= "LOW2" then bag:add("LOW2 chosen by the player (21 crafts' worth a point against 31) is refused for its odds: %s", show(r, names)) end
+        return bag:result("unchosen, a 10% recipe loses to a sure one at 31 crafts' worth a point; chosen, it is planned")
     end)
 
     test("syn.colors", "Colours the game itself showed beat the datamined ones",
@@ -772,6 +794,7 @@ return function(T)
 
     test("syn.first.sticky", "The last route's choice about making them first stands against a small move in price, either way, and gives way to a big one",
         "Solver STABLE 'a make-first step only when it pays by that much more (or less)'; PaysToMakeFirst 'the last route's choice stands unless the other way is STICKY better'", function()
+        -- (prices in hundredths of a craft's worth; "10s" below is 1000 of them, ten crafts' worth)
         -- X 10s (a bolt made: 20s). Planned afresh, the bolts are bought up to 10s at auction and made first from 10s50c.
         local function case(auction, last)
             local extra
@@ -779,7 +802,7 @@ return function(T)
                 local previous, made, makes = L.remember(last, false)
                 extra = { previous = previous, previousMade = made, previousMakes = makes }
             end
-            return boltCase(120, 140, { [X] = 1000, [BOLT] = auction }, 100, 130, extra)
+            return boltCase(120, 140, { [X] = c(1000), [BOLT] = c(auction) }, 100, 130, extra)
         end
         local madeLast, boughtLast = case(1900), case(500)
         if not L.madeFirst(madeLast, BOLT) or L.madeFirst(boughtLast, BOLT) then
@@ -798,14 +821,15 @@ return function(T)
 
     test("syn.first.undone", "Deciding against 'make them first' leaves the route no worse than it was: never dearer and longer than making the bolts on the way",
         "Solver MAKE THEM FIRST 'could not plan the rest that way: keep the route as it was'; CHANGELOG 1.5.0 'One route ... the cheapest one'", function()
-        -- bolts orange to 120: USER making its own bolt is two points for 20c and two crafts - 16 of each for the
-        -- 30 points (the last ten with the bolt yellow), 3s20c. BOLT alone is a point a craft: 34 crafts, 6s80c.
-        local r, names = boltCase(120, 140, { [X] = 10, [BOLT] = 25 }, 100, 130)
+        -- (hundredths of a craft's worth) bolts orange to 120: USER making its own bolt is two points for 20
+        -- and two crafts - 16 of each for the 30 points (the last ten with the bolt yellow), 320. BOLT alone
+        -- is a point a craft: 34 crafts, 680. Judged by the solver's own measure: gold and CRAFT_TIME a craft.
+        local r, names = boltCase(120, 140, { [X] = c(10), [BOLT] = c(25) }, 100, 130)
         local gold, n = r.knownCost or math.huge, casts(r)
-        local best = 320 + 100 * 32
-        if gold + 100 * n > best * 1.05 then
-            return false, ("%s: %.0fc and %d crafts, where USER making its own bolts takes 320c and 32 crafts (%+.0f%% by gold and a silver a craft)")
-                :format(show(r, names), gold, n, 100 * ((gold + 100 * n) / best - 1))
+        local best = c(320) + CT * 32
+        if gold + CT * n > best * 1.05 then
+            return false, ("%s: %.0fc and %d crafts, where USER making its own bolts takes %.0fc and 32 crafts (%+.0f%% by gold and a craft's time, %dc)")
+                :format(show(r, names), gold, n, c(320), 100 * ((gold + CT * n) / best - 1), CT)
         end
         return true, ("%s: %.0fc, %d crafts"):format(show(r, names), gold, n)
     end)

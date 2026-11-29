@@ -440,10 +440,18 @@ function Signature(prof, opts)
     for _, r in ipairs(data[2]) do
         local spell = r[1]
         local c, l = colors[spell], learn[spell]
-        if known[spell] or c or l then
+        -- the colours as the solver will use them; an entry that says what the data says is no
+        -- difference (the first look at a recipe in the profession window writes one for each)
+        local y, g
+        if c then
+            y, g = c.yellow or r[5], c.grey or r[6]
+            if g <= y then g = y + 1 end
+            if y == r[5] and g == r[6] then y, g = nil, nil end
+        end
+        if known[spell] or y or l then
             n = n + 1
-            out[n] = ("%d%s:%s:%s:%s"):format(spell, known[spell] and "k" or "", tostring(c and c.yellow),
-                tostring(c and c.grey), tostring(l))
+            out[n] = ("%d%s:%s:%s:%s"):format(spell, known[spell] and "k" or "", tostring(y), tostring(g),
+                tostring(l))
         end
     end
     local vendor, market = opts.vendorPrices or {}, opts.market
