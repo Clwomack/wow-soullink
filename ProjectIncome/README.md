@@ -35,7 +35,10 @@ Type `/pi`, or just open a profession: the guide opens beside it.
 | `/pi` | open or close the guide |
 | `/pi route` · `shop` · `trainers` · `income` | open a tab |
 | `/pi target 275` | plan and cost to a skill (`/pi target` clears it) |
-| `/pi cheap` · `/pi fast` | route mode |
+| `/pi luck good` · `average` · `bad` | how much the shopping list allows for bad luck |
+| `/pi lock` · `/pi unlock` | keep the route and its list exactly as they are |
+| `/pi from 150` | plan from a skill other than your own (for an alt) |
+| `/pi stock` | the materials recorded for each of your characters |
 | `/pi help` | the walkthrough |
 | `/pi check` | with a profession window open: checks the client has everything the one-click flow uses |
 | `/pi config` | settings |
