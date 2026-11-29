@@ -156,6 +156,8 @@ function M.install(C)
         o.__s = { type = objType, name = name, parent = parent, shown = true, points = {}, scripts = {},
                   alpha = 1, scale = 1 }
         o[0] = C.userdata      -- frames carry a userdata at [0]; some libraries test for it
+        C.objectSeq = (C.objectSeq or 0) + 1
+        o.__s.id = C.objectSeq
         return o
     end
 
@@ -166,7 +168,7 @@ function M.install(C)
     -- -----------------------------------------------------------------------
     local function Fire(o, script, ...)
         local fn = o.__s.scripts[script]
-        if fn then C.safecall(script, fn, o, ...) end
+        if fn then C:safecall(script, fn, o, ...) end
     end
     W.Fire = Fire
 
@@ -531,7 +533,7 @@ function M.install(C)
         for _, a in ipairs(s.anims) do total = max(total, (a.__s.delay or 0) + (a.__s.duration or 0)) end
         Fire(self, "OnPlay")
         if s.looping and s.looping ~= "NONE" then return end
-        C.after(total, function()
+        C:timer(total, function()
             if s.playing and s.token == token then
                 s.playing, s.done = false, true
                 Fire(self, "OnFinished", false)
