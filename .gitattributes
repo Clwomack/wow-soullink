@@ -1,0 +1,11 @@
+# Project Income ships with Windows line endings. Store LF in git and check out CRLF everywhere,
+# so the files on disk match the installed addon byte for byte on Windows, macOS and Linux alike.
+ProjectIncome/**/*.lua text eol=crlf
+ProjectIncome/**/*.toc text eol=crlf
+ProjectIncome/**/*.xml text eol=crlf
+ProjectIncome/**/*.md text eol=crlf
+ProjectIncome/**/*.txt text eol=crlf
+ProjectIncome/**/LICENSE* text eol=crlf
+ProjectIncome/.gitattributes text eol=crlf
+*.tga binary
+*.ttf binary

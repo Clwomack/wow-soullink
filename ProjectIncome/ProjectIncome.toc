@@ -1,0 +1,61 @@
+## Interface: 16001
+## Title: Project Income
+## Category: Professions
+## Notes: Level any profession on WoW: Forever for the least gold: a guided route to your target skill, a shopping list, one-click crafting, every trainer on the map, and what your cooldowns earn.
+## Author: Chandler
+## Version: 1.6.0
+## SavedVariables: ProjectIncomeDB
+## SavedVariablesPerCharacter: ProjectIncomeCharDB
+## IconTexture: Interface\AddOns\ProjectIncome\Media\icon
+## AddonCompartmentFunc: ProjectIncome_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: ProjectIncome_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: ProjectIncome_OnAddonCompartmentLeave
+## X-Category: Professions
+## X-License: GPL-3.0-or-later (includes MIT-licensed code from Skillwright by Vebjørn Baustad)
+## OptionalDeps: Auctionator, TradeSkillMaster, Questie, QuestieDB, ProjectIncomeMarket
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\lib.xml
+Libs\ProjectIncomeLib-1.0\ProjectIncomeLib-1.0.lua
+Libs\ProjectIncomeLib-1.0\Windows.lua
+Libs\ProjectIncomeLib-1.0\Minimap.lua
+Libs\ProjectIncomeLib-1.0\Welcome.lua
+Libs\ProjectIncomeLib-1.0\Settings.lua
+Libs\ProjectIncomeLib-1.0\SelfTest.lua
+
+Core\Core.lua
+Data\Recipes.lua
+Data\Items.lua
+Data\RecipeVendors.lua
+Data\Disenchant.lua
+Data\Smelting.lua
+Data\TrainerHints.lua
+Data\Trainers.lua
+Data\TrainerRanks.lua
+Core\Solver.lua
+Core\Professions.lua
+Core\Prices.lua
+Core\AuctionatorFeed.lua
+Core\Disenchant.lua
+Core\Trainer.lua
+Core\Plan.lua
+Core\Stock.lua
+Core\Spent.lua
+Core\Enchant.lua
+Core\CraftFlow.lua
+Core\Drift.lua
+Core\SelfTest.lua
+Core\Reagents.lua
+Core\Transmutes.lua
+Core\Special.lua
+
+UI\Widgets.lua
+UI\Settings.lua
+UI\Dashboard.lua
+UI\Window.lua
+UI\Launcher.lua
+UI\Tooltip.lua
+UI\RecipeMarks.lua
+UI\Options.lua
