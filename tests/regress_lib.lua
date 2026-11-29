@@ -851,4 +851,246 @@ function L.R(t)
              t.mats or {}, t.ritem or 0, t.camp or false, t.tools or {} }
 end
 
+
+---------------------------------------------------------------------------------------------- more situations
+
+function L.knownAll(SW, prof)
+    local known = {}
+    for _, r in ipairs(SW.Data.professions[prof][2]) do known[r[F_SPELL]] = true end
+    return known
+end
+
+--- What following `route` to rank `cut` leaves the character with: the recipes it used or bought (and
+--- those of what it made on the way), the tools and stations it listed, and the intermediates made first
+--- that the steps from `cut` on take ready made. `cut` is a step boundary, or a rank inside a step that
+--- is not a make-first step (that step's whole share of the intermediates is then held).
+function L.carry(route, cut)
+    local known, owned, held = {}, {}, {}
+    for _, s in ipairs(route.steps or {}) do
+        if s.from < cut then
+            known[s.spell] = true
+            for _, m in ipairs(s.make or {}) do known[m.spell] = true end
+            for _, t in ipairs(s.prereqs or {}) do
+                if t.item and (t.tool or t.station) then owned[t.item] = true end
+                if t.recipe and t.spell then known[t.spell] = true end
+            end
+            if s.madeFor then
+                local need = 0
+                for _, later in ipairs(route.steps) do
+                    if later ~= s and later.to > cut then
+                        for _, m in ipairs(later.mats or {}) do
+                            if m.id == s.item and m.priceSource == "made" then need = need + (m.count or 0) end
+                        end
+                    end
+                end
+                if need > 0 then held[s.item] = need end
+            end
+        end
+    end
+    return known, owned, held
+end
+
+--- The same data with every profession's recipes listed in another order (deterministic): a route must
+--- not depend on the order the recipes happen to be read in.
+function L.shuffledSW(seed, settings)
+    local SW = L.newSW(true, settings)
+    local rnd = L.rng(seed)
+    for _, prof in ipairs(L.PROFS) do
+        local list = SW.Data.professions[prof][2]
+        for i = #list, 2, -1 do
+            local j = 1 + floor(rnd() * i)
+            list[i], list[j] = list[j], list[i]
+        end
+    end
+    return SW
+end
+
+--- A copy of an options table one level deep (tables inside are copied, functions shared), to see
+--- afterwards whether a solve wrote to its inputs.
+function L.snapshot(opts)
+    local out = {}
+    for k, v in pairs(opts) do
+        if type(v) == "table" then
+            local t = {}
+            for k2, v2 in pairs(v) do t[k2] = v2 end
+            out[k] = t
+        else
+            out[k] = v
+        end
+    end
+    return out
+end
+
+function L.sameSnapshot(opts, snap)
+    for k, v in pairs(opts) do
+        local w = snap[k]
+        if type(v) == "table" then
+            if type(w) ~= "table" then return false, tostring(k) end
+            for k2, v2 in pairs(v) do if w[k2] ~= v2 then return false, tostring(k) .. "." .. tostring(k2) end end
+            for k2 in pairs(w) do if v[k2] == nil then return false, tostring(k) .. "." .. tostring(k2) end end
+        elseif w ~= v then
+            return false, tostring(k)
+        end
+    end
+    for k in pairs(snap) do if opts[k] == nil then return false, tostring(k) end end
+    return true
+end
+
+---------------------------------------------------------------------------------------------- more invariants
+
+--- Nothing left to chance, nothing left over: a step whose recipe is orange over all of it - and whatever
+--- it makes on the way orange too, or grey throughout - takes exactly the fewest crafts its points can,
+--- whatever the luck setting ("Linen Cloak 1-20 is 10 cloaks, not 19").
+function I.sure(e)
+    local v, SW = {}, e.SW
+    local bySpell = L.rows(SW, e.prof)
+    for _, s in ipairs(e.route.steps or {}) do
+        local row = bySpell[s.spell]
+        if row and not s.madeFor and s.to > s.from and finite(s.crafts) then
+            local yellow, grey = colours(row, e.opts)
+            local ups = max(1, row[F_UPS])
+            local sure, fewest, rank = true, 0, s.from
+            while rank < s.to and sure do
+                if L.chance(yellow, grey, rank) < 1 then sure = false end
+                local most = 1
+                for _, m in ipairs(s.make or {}) do
+                    local mrow = bySpell[m.spell]
+                    if not mrow then
+                        sure = false
+                    else
+                        local my, mg = colours(mrow, e.opts)
+                        local q = L.chance(my, mg, rank)
+                        if q > 0 and q < 1 then sure = false end
+                        if q > 0 then most = most + m.per * max(1, mrow[F_UPS]) / ups end
+                    end
+                end
+                fewest = fewest + 1 / most
+                rank = rank + ups
+            end
+            if sure and s.crafts ~= ceil(fewest - 1e-6) then
+                v[#v + 1] = ("%s: %d crafts for %d sure points; they take exactly %d"):format(where(s), s.crafts,
+                    s.to - s.from, ceil(fewest - 1e-6))
+            end
+        end
+    end
+    return v
+end
+
+--- Everything on a step's list can be had: bought (auction or vendor), made by an earlier make-first
+--- step, or honestly unknown. A line at a "craft" price is none of these: an intermediate nobody is
+--- asked to buy at that price, that no step makes, whose own crafts and materials are not on the route.
+function I.listed(e)
+    local v = {}
+    for _, s in ipairs(e.route.steps or {}) do
+        for _, m in ipairs(s.mats or {}) do
+            local src = m.priceSource
+            if src ~= "ah" and src ~= "vendor" and src ~= "made" and src ~= "unknown" then
+                local ah = e.opts.market and e.opts.market(m.id)
+                v[#v + 1] = ("%s lists %s x%s at a %s price of %.0fc (auction: %s) - not bought, not made by any step")
+                    :format(where(s), L.item(m.id), tostring(m.count), tostring(src), m.unit or -1, tostring(ah))
+            end
+        end
+    end
+    return v
+end
+
+
+--- A recipe's spell / an item's id by its name in the data files' comments (errors when it is not there:
+--- a test that names a recipe the data no longer has must say so, not pass quietly).
+local spellByName, itemByName
+function L.spellId(name)
+    if not spellByName then
+        spellByName = {}
+        for id, n in pairs(L.spellNames) do
+            if not spellByName[n] or id < spellByName[n] then spellByName[n] = id end
+        end
+    end
+    return spellByName[name] or error("no recipe called " .. name .. " in Data/Recipes.lua", 2)
+end
+function L.itemId(name)
+    if not itemByName then
+        itemByName = {}
+        for id, n in pairs(L.itemNames) do
+            if not itemByName[n] or id < itemByName[n] then itemByName[n] = id end
+        end
+    end
+    return itemByName[name] or error("no item called " .. name .. " in Data/Items.lua", 2)
+end
+
+
+--- The crafts a route's skill takes on average (each point 1 / its chance, intermediates made on the way
+--- counted as points), plus its make-first crafts as they stand: what "Average" used to buy, per step.
+function L.expectedCrafts(e)
+    local SW = e.SW
+    local bySpell = L.rows(SW, e.prof)
+    local total = 0
+    for _, s in ipairs(e.route.steps or {}) do
+        local row = bySpell[s.spell]
+        if s.madeFor or not row then
+            total = total + (s.crafts or 0)
+        else
+            local ups, rank = max(1, row[F_UPS]), s.from
+            while rank < s.to do
+                local mean = perCraft(SW, e, s, row, rank, bySpell)
+                if mean <= 0 then return nil end
+                total = total + 1 / mean
+                rank = rank + ups
+            end
+        end
+    end
+    return total
+end
+
+--- What a route tells the player to do and buy, prices aside: each step's skill, recipe, crafts and counts.
+function L.listSig(route)
+    local parts = {}
+    for _, s in ipairs(route and route.steps or {}) do
+        local mats = {}
+        for _, m in ipairs(s.mats or {}) do
+            mats[#mats + 1] = ("%d*%s%s"):format(m.id, tostring(m.count), m.priceSource == "made" and "m" or "")
+        end
+        table.sort(mats)
+        parts[#parts + 1] = ("%d-%d:%d:x%s[%s]"):format(s.from, s.to, s.spell, tostring(s.crafts), table.concat(mats, ","))
+    end
+    return table.concat(parts, " ")
+end
+
+--- The make-first step for `item`, if the route has one.
+function L.madeFirst(route, item)
+    for i, s in ipairs(route and route.steps or {}) do
+        if s.madeFor and s.item == item then return s, i end
+    end
+end
+
+
+--- What a route costs when each step takes its average crafts (L.expectedCrafts): the gold, and the
+--- crafts. Unlike route.cost and route.crafts these do not move with the luck setting or with how the
+--- whole-list luck is worked out, so two solvers' routes can be compared on them. nil when a step has
+--- no price.
+function L.expectedCost(e)
+    local SW = e.SW
+    local bySpell = L.rows(SW, e.prof)
+    local gold, crafts = 0, 0
+    for _, s in ipairs(e.route.steps or {}) do
+        local row = bySpell[s.spell]
+        if s.cost == nil then return nil end
+        if s.madeFor or not row or (s.crafts or 0) <= 0 then
+            gold, crafts = gold + s.cost, crafts + (s.crafts or 0)
+        else
+            local n, ups, rank = 0, max(1, row[F_UPS]), s.from
+            while rank < s.to do
+                local mean = perCraft(SW, e, s, row, rank, bySpell)
+                if mean <= 0 then return nil end
+                n = n + 1 / mean
+                rank = rank + ups
+            end
+            local each = 1
+            for _, m in ipairs(s.make or {}) do each = each + m.per end     -- its intermediates are crafts too
+            gold, crafts = gold + s.cost / s.crafts * n, crafts + n * each
+        end
+        for _, t in ipairs(s.prereqs or {}) do gold = gold + (t.cost or 0) end
+    end
+    return gold, crafts
+end
+
 return L

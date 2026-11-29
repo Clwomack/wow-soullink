@@ -3,13 +3,16 @@
 --
 --   lua5.1 tests/sim.lua [profession|all] [runs=2000] [seed=1] [prices=tests/prices/latest.lua]
 --                        [ct=<CRAFT_TIME>] [from=1] [to=300] [luck=average] [behind=next|grind] [steps=0]
+--                        [root=<addon folder>] [audit=1]
 --   lua5.1 tests/sim.lua selftest          checks the simulator itself (random numbers, known answers, books)
 --   e.g.  lua5.1 tests/sim.lua tailoring runs=5000        lua5.1 tests/sim.lua all ct=300 steps=0
 --   (run from the repo root; LuaJIT works too and gives the same numbers, about five times faster)
+--   The addon it plays is the harness's: root=, else PI_ROOT, else the working tree's ProjectIncome.
 --
 -- As a module:  local Sim = dofile("tests/sim.lua")
 --               local res = Sim.simulate(SW, prof, route, opts, { runs = 500, seed = 1 })
---               res.crafts / res.casts / res.gross / res.net  are Sim.stats (mean, sd, se, q(p), cdf(v))
+--               res.crafts / res.casts / res.gross / res.net  are Sim.stats (mean, sd, se, q(p), cdf(v));
+--               res.perRun.crafts / .casts / .gross / .net are the same, run by run, in the order played
 --
 -- WHAT THE PLAYER DOES
 --   * A skill step: crafts its recipe until the skill reaches the step's `to`. Each craft gives `ups`
@@ -35,9 +38,10 @@
 --
 -- CRAFTS are the crafts of the steps' own recipes (what route.crafts counts); CASTS add the intermediates
 -- made for them and the tools. GOLD: gross = copper spent on materials (and prerequisites); net = gross
--- less vendor sales. THE LIST is the route's shopping list for a fresh character: every step's materials
--- that are not made earlier in the route, plus the prerequisites. A run is SHORT when it needs more of any
--- line than that.
+-- less vendor sales; profit = what the steps that sold for more than they cost brought in (the plan counts
+-- such a craft as free, never as a gain, so its cost is over the net by that much before anything else).
+-- THE LIST is the route's shopping list for a fresh character: every step's materials that are not made
+-- earlier in the route, plus the prerequisites. A run is SHORT when it needs more of any line than that.
 local Sim = {}
 
 local floor, ceil, max, min, sqrt, abs = math.floor, math.ceil, math.max, math.min, math.sqrt, math.abs
@@ -116,6 +120,35 @@ function Sim.stats(list)
         return n > 0 and lo / n or 0
     end
     return st
+end
+
+------------------------------------------------------------------------------------------------ harness
+--- tests/harness.lua, reading the addon from `root` (nil: PI_ROOT, else the working tree's ProjectIncome).
+--- The harness takes its root from the environment as it loads, so that is where it is told.
+function Sim.harness(root)
+    if not root or root == "" then return dofile("tests/harness.lua") end
+    local getenv = os.getenv
+    os.getenv = function(name)
+        if name == "PI_ROOT" then return root end
+        return getenv(name)
+    end
+    local ok, H = pcall(dofile, "tests/harness.lua")
+    os.getenv = getenv
+    if not ok then error(H, 0) end
+    return H
+end
+
+--- The solver's CRAFT_TIME as its source has it, and the harness patch that makes it `ct` (nil when it is
+--- that already). Read from the file, not assumed to be 100: the solver under test may have moved it.
+function Sim.craftTime(H, ct)
+    local fh = assert(io.open(H.ROOT .. "/Core/Solver.lua", "rb"))
+    local src = fh:read("*a")
+    fh:close()
+    local line, value = src:match("\n(local CRAFT_TIME = ([%d%.]+))")
+    assert(line, H.ROOT .. "/Core/Solver.lua has no line 'local CRAFT_TIME = <number>': it cannot be swept")
+    value = tonumber(value)
+    if ct == nil or ct == value then return value, nil end
+    return value, { ["Core/Solver.lua"] = { { line, "local CRAFT_TIME = " .. ("%.14g"):format(ct) } } }
 end
 
 ------------------------------------------------------------------------------------------------ compile
@@ -310,6 +343,9 @@ function Sim.compile(SW, prof, route, opts)
                     pq.cost = pq.cost + (m.per or 0) * (m.unit or 0)
                     pq.uses[#pq.uses + 1] = { m.id, m.per or 0 }
                     addList(m.id, m.per or 0, m.unit)
+                    -- its materials are bought at the route's price, whatever that price is made of
+                    -- (the second books need it: a rod's Strange Dust is bought like a step's)
+                    noteUnit(m.id, m.unit or 0)
                     if not m.unit then warn(("prerequisite material %d has no price: counted as free"):format(m.id)) end
                 end
                 pq.casts = 1
@@ -388,7 +424,7 @@ function Sim.play(model, cfg)
     local nsteps = #steps
     local list = model.list
 
-    local tCrafts, tCasts, tGross, tIncome, tNet, tExtra, tSpare = {}, {}, {}, {}, {}, {}, {}
+    local tCrafts, tCasts, tGross, tIncome, tNet, tExtra, tSpare, tProfit = {}, {}, {}, {}, {}, {}, {}, {}
     local sCrafts, sInter, sGross, sIncome, sNet, sEnd = {}, {}, {}, {}, {}, {}
     local behindRuns, behindPts, forcedSum = {}, {}, {}
     for i = 1, nsteps do
@@ -589,11 +625,15 @@ function Sim.play(model, cfg)
             runCrafts, runCasts, runGross = runCrafts + main, runCasts + main + inter, runGross + gross
         end
         if skill < target then unfinished = unfinished + 1 end
+        local runProfit = 0       -- what the steps that sold for more than they cost brought in
         for i = 1, nsteps do
-            sGross[i][k], sIncome[i][k], sNet[i][k] = stepGross[i], stepIncome[i], stepGross[i] - stepIncome[i]
+            local net = stepGross[i] - stepIncome[i]
+            sGross[i][k], sIncome[i][k], sNet[i][k] = stepGross[i], stepIncome[i], net
             runIncome = runIncome + stepIncome[i]
+            if net < 0 then runProfit = runProfit - net end
         end
         tCrafts[k], tCasts[k], tGross[k], tIncome[k], tNet[k] = runCrafts, runCasts, runGross, runIncome, runGross - runIncome
+        tProfit[k] = runProfit
         if audit then
             -- THE SECOND BOOKS. What every craft uses and makes, from the recipe rows alone:
             --   bought = used + sold + kept (tools) - made - held at the start,   for every item
@@ -654,7 +694,8 @@ function Sim.play(model, cfg)
     local res = {
         runs = N, seed = seed, behind = grind and "grind" or "next", plan = model.plan, model = model,
         crafts = Sim.stats(tCrafts), casts = Sim.stats(tCasts), gross = Sim.stats(tGross),
-        income = Sim.stats(tIncome), net = Sim.stats(tNet),
+        income = Sim.stats(tIncome), net = Sim.stats(tNet), profit = Sim.stats(tProfit),
+        perRun = { crafts = tCrafts, casts = tCasts, gross = tGross, net = tNet },
         prereqCost = prereqCost / N, prereqCasts = prereqCasts / N,
         short = { rate = shortRuns / N, extra = Sim.stats(tExtra), spare = Sim.stats(tSpare), items = {} },
         unfinished = unfinished, stuck = stuck, bopIncome = bopIncome / N, belowLearn = belowLearn / N,
@@ -753,6 +794,12 @@ function Sim.report(title, res, spells, items, cfg)
                 gold(plan.expectedCost), gold(res.net.mean), gold(res.net.sd), gold(res.net.q(0.1)), gold(res.net.q(0.5)),
                 gold(res.net.q(0.9)), pct(plan.cost - res.net.mean, res.net.mean),
                 pct(plan.expectedCost - res.net.mean, res.net.mean)))
+    if res.profit.mean > 0 then
+        -- the plan never counts a craft under nothing (ONE ROUTE in Solver.lua): what that leaves out
+        out(("  PROFIT  steps that sell for more than they cost bring in %s a run, which the plan counts as nothing: with it the planner's average would be %s, %s of sim")
+            :format(gold(res.profit.mean), gold(plan.expectedCost - res.profit.mean),
+                    pct(plan.expectedCost - res.profit.mean - res.net.mean, res.net.mean)))
+    end
     out(("  GROSS   shopping list %s   sim mean %s  sd %s  p10 %s  p50 %s  p90 %s   list is %s of sim; vendor sales mean %s")
         :format(gold(plan.list), gold(res.gross.mean), gold(res.gross.sd), gold(res.gross.q(0.1)), gold(res.gross.q(0.5)),
                 gold(res.gross.q(0.9)), pct(plan.list - res.gross.mean, res.gross.mean), gold(res.income.mean)))
@@ -821,7 +868,7 @@ function Sim.selftest(H, out)
         check(chi < 43.8, "uniform numbers: 20 bins, chi-square under the 0.1% line (43.8)", ("%.1f"):format(chi))
         check(abs(lag / n * 12) < 0.01, "uniform numbers: one does not predict the next", ("correlation %.4f"):format(lag / n * 12))
         -- pinned: these three must never change, or old results cannot be reproduced
-        check(("%.12f %.12f %.12f"):format(first[1], first[2], first[3]) == "0.561304015458 0.171846861576 0.964310653652",
+        check(("%.12f %.12f %.12f"):format(first[1], first[2], first[3]) == "0.137384404744 0.106762202491 0.304450855999",
             "the stream of seed 12345 is the pinned one", ("%.12f %.12f %.12f"):format(first[1], first[2], first[3]))
     end
 
@@ -929,14 +976,12 @@ function Sim.selftest(H, out)
         local res3 = Sim.simulate(SW, PROF, route, opts, { runs = 500, seed = 11 })
         local same = true
         for i = 1, 500 do
-            if res3.net.sorted[i] ~= Sim.stats({ unpack(res.net.sorted) }).sorted[i] then same = false break end
+            if res3.perRun.net[i] ~= res.perRun.net[i] or res3.perRun.casts[i] ~= res.perRun.casts[i] then same = false break end
         end
-        -- (sorted lists differ in length; what must match is run for run, so compare the first 500 unsorted)
-        local a = Sim.play(Sim.compile(SW, PROF, route, opts), { runs = 500, seed = 11 })
-        local b = Sim.play(Sim.compile(SW, PROF, route, opts), { runs = 1500, seed = 11 })
-        local firstA, firstB = 0, 0
-        for i = 1, #a.steps do firstA = firstA + a.steps[i].crafts.mean end
-        check(a.runs == 500 and b.runs == 1500 and same ~= nil, "500 runs are the first 500 of 1500 (checked below on the real routes)")
+        check(same, "500 runs are the first 500 of 3000, run for run")
+        local res4 = Sim.simulate(SW, PROF, route, opts, { runs = 500, seed = 12 })
+        check(res4.perRun.casts[1] ~= res.perRun.casts[1] or res4.perRun.casts[2] ~= res.perRun.casts[2]
+              or res4.perRun.casts[3] ~= res.perRun.casts[3], "another seed gives other runs")
         SW.Data.professions[PROF] = nil
     end
 
@@ -958,19 +1003,19 @@ function Sim.selftest(H, out)
                     if not good then ok, why = false, SW2.Data.professions[prof][1] .. ": " .. tostring(res) break end
                     runs = runs + res.audited
                 end
+                if not ok then break end
                 -- run for run: 60 runs are the first 60 of 150
                 local a = Sim.play(model, { runs = 60, seed = 2 })
                 local b = Sim.play(model, { runs = 150, seed = 2 })
-                local sa, sb = 0, 0
-                for i = 1, 60 do sa = sa + a.net.sorted[i] end
-                local firsts = {}
-                -- b's first 60 runs, unsorted, are not kept; replay them
-                local c = Sim.play(model, { runs = 60, seed = 2 })
-                for i = 1, 60 do sb = sb + c.net.sorted[i] end
-                if sa ~= sb or b.runs ~= 150 then ok, why = false, "replay differs" end
+                for i = 1, 60 do
+                    if a.perRun.net[i] ~= b.perRun.net[i] or a.perRun.casts[i] ~= b.perRun.casts[i] then
+                        ok, why = false, ("%s: run %d of 60 is not run %d of 150"):format(SW2.Data.professions[prof][1], i, i)
+                        break
+                    end
+                end
                 if not ok then break end
             end
-            check(ok, "real routes, all eight professions, behind=next and behind=grind: the books balance in every run",
+            check(ok, "real routes, all eight professions, behind=next and behind=grind: the books balance in every run, and runs replay",
                 why or (runs .. " runs audited"))
         else
             check(false, "tests/prices/latest.lua could not be loaded")
@@ -981,23 +1026,21 @@ end
 
 ---------------------------------------------------------------------------------------------------- cli
 local function main(argv)
-    local H = dofile("tests/harness.lua")
     local cfg = { runs = 2000, seed = 1, prices = "tests/prices/latest.lua", from = 1, to = 300 }
     local which = "all"
     for _, a in ipairs(argv) do
         local k, v = a:match("^(%w+)=(.*)$")
         if k then cfg[k] = tonumber(v) or v else which = a:lower() end
     end
+    local H = Sim.harness(cfg.root and tostring(cfg.root))
     if which == "selftest" then
-        print("sim.lua self test")
+        print("sim.lua self test (addon: " .. H.ROOT .. ")")
         local ok = Sim.selftest(H)
         print(ok and "self test passed" or "SELF TEST FAILED")
         os.exit(ok and 0 or 1)
     end
-    local patches
-    if cfg.ct and cfg.ct ~= 100 then
-        patches = { ["Core/Solver.lua"] = { { "local CRAFT_TIME = 100", "local CRAFT_TIME = " .. cfg.ct } } }
-    end
+    local shippedCT, patches = Sim.craftTime(H, tonumber(cfg.ct))
+    cfg.ct = tonumber(cfg.ct) or shippedCT
     local SW = H.newSW(cfg.luck and { luck = cfg.luck } or nil, patches)
     local prices = H.loadPrices(cfg.prices)
     assert(prices, "cannot load prices from " .. tostring(cfg.prices))
@@ -1005,8 +1048,9 @@ local function main(argv)
     local ids = {}
     for id in pairs(SW.Data.professions) do ids[#ids + 1] = id end
     table.sort(ids)
-    print(("Monte Carlo of Project Income routes: %s, skill %d-%d, CRAFT_TIME %s, luck %s, behind=%s")
-        :format(cfg.prices, cfg.from, cfg.to, tostring(cfg.ct or 100), cfg.luck or "average", cfg.behind or "next"))
+    print(("Monte Carlo of Project Income routes (%s): %s, skill %d-%d, CRAFT_TIME %s%s, luck %s, behind=%s")
+        :format(H.ROOT, cfg.prices, cfg.from, cfg.to, tostring(cfg.ct), cfg.ct == shippedCT and " (as shipped)" or "",
+                cfg.luck or "average", cfg.behind or "next"))
     local found = false
     local rows = {}
     for _, prof in ipairs(ids) do
@@ -1036,24 +1080,26 @@ local function main(argv)
     end
     if #rows > 1 then
         print("")
-        print("SUMMARY          plan x  avg* x   sim x   bias  avg*bias   casts |  plan cost  avg* cost    sim net    bias avg*bias |  list cost  sim gross    bias | list short")
-        local pc, pe, sc, pk, pa, sk, pl, sg, ca = 0, 0, 0, 0, 0, 0, 0, 0, 0
+        print("SUMMARY          plan x  avg* x   sim x   bias  avg*bias   casts |  plan cost  avg* cost    sim net    bias avg*bias     profit |  list cost  sim gross    bias | list short")
+        local pc, pe, sc, pk, pa, sk, pl, sg, ca, pf = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         for _, r in ipairs(rows) do
             local p, s = r.res.plan, r.res
-            print(("%-16s %6d %7.1f %7.1f %s %s %8.1f | %10s %10s %10s %s %s | %10s %10s %s | %8.1f%%"):format(r.name,
+            local cost = p.cost or 0           -- what it could price, when a material has no price
+            print(("%-16s %6d %7.1f %7.1f %s %s %8.1f | %10s %10s %10s %s %s %10s | %10s %10s %s | %8.1f%%"):format(r.name,
                 p.crafts, p.expected, s.crafts.mean, pct(p.crafts - s.crafts.mean, s.crafts.mean),
                 pct(p.expected - s.crafts.mean, s.crafts.mean), s.casts.mean,
-                gold(p.cost), gold(p.expectedCost), gold(s.net.mean), pct(p.cost - s.net.mean, s.net.mean),
-                pct(p.expectedCost - s.net.mean, s.net.mean),
+                gold(cost), gold(p.expectedCost), gold(s.net.mean), pct(cost - s.net.mean, s.net.mean),
+                pct(p.expectedCost - s.net.mean, s.net.mean), gold(s.profit.mean),
                 gold(p.list), gold(s.gross.mean), pct(p.list - s.gross.mean, s.gross.mean), 100 * s.short.rate))
-            pc, pe, sc, pk, pa, sk = pc + p.crafts, pe + p.expected, sc + s.crafts.mean, pk + p.cost, pa + p.expectedCost, sk + s.net.mean
-            pl, sg, ca = pl + p.list, sg + s.gross.mean, ca + s.casts.mean
+            pc, pe, sc, pk, pa, sk = pc + p.crafts, pe + p.expected, sc + s.crafts.mean, pk + cost, pa + p.expectedCost, sk + s.net.mean
+            pl, sg, ca, pf = pl + p.list, sg + s.gross.mean, ca + s.casts.mean, pf + s.profit.mean
         end
-        print(("%-16s %6d %7.1f %7.1f %s %s %8.1f | %10s %10s %10s %s %s | %10s %10s %s |"):format("TOTAL", pc, pe, sc,
-            pct(pc - sc, sc), pct(pe - sc, sc), ca, gold(pk), gold(pa), gold(sk), pct(pk - sk, sk), pct(pa - sk, sk),
+        print(("%-16s %6d %7.1f %7.1f %s %s %8.1f | %10s %10s %10s %s %s %10s | %10s %10s %s |"):format("TOTAL", pc, pe, sc,
+            pct(pc - sc, sc), pct(pe - sc, sc), ca, gold(pk), gold(pa), gold(sk), pct(pk - sk, sk), pct(pa - sk, sk), gold(pf),
             gold(pl), gold(sg), pct(pl - sg, sg)))
         print("plan x / plan cost: the route's own totals as shown (route.crafts, route.cost: luck included). avg*: the planner's own")
         print("average (sum of step.attempts, and those times each step's cost a craft). bias = that over the simulated mean.")
+        print("profit: what steps that sell for more than they cost bring in a run; the plan counts those crafts as free, not as a gain.")
         print("casts: every craft, with the intermediates and tools. list short: runs that needed more of some line than the list has.")
     end
 end

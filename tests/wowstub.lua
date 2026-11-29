@@ -46,6 +46,10 @@ local Stub = {}
 
 local HERE = debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$") or "."
 local Widgets = dofile(HERE .. "/wowstub_widgets.lua")
+-- the repository root, so the defaults work from any directory ("ProjectIncome" when run from the root)
+local REPO = HERE:match("^(.*)[/\\]tests$") or (HERE == "tests" and "") or (HERE .. "/..")
+if REPO ~= "" then REPO = REPO .. "/" end
+Stub.HERE, Stub.REPO = HERE, REPO
 
 local real = { pcall = pcall, xpcall = xpcall, error = error, type = type, tostring = tostring,
                select = select, unpack = unpack, pairs = pairs, ipairs = ipairs, clock = os.clock,
@@ -54,13 +58,13 @@ local real = { pcall = pcall, xpcall = xpcall, error = error, type = type, tostr
 
 local DEFAULTS = {
     addon = "ProjectIncome",
-    root = os.getenv("PI_ROOT") or "ProjectIncome",       -- the addon's folder
+    root = os.getenv("PI_ROOT") or (REPO .. "ProjectIncome"),   -- the addon's folder
     name = "Stubby", realm = "Stub Realm", faction = "Alliance", class = "MAGE", level = 60,
     money = 2500000,                                       -- 250g
     professions = {},
     bags = {}, bank = {},
-    prices = "tests/prices/latest.lua", pricesMin = "tests/prices/latest_min.lua",
-    pricesQty = "tests/prices/latest_qty.lua",
+    prices = HERE .. "/prices/latest.lua", pricesMin = HERE .. "/prices/latest_min.lua",
+    pricesQty = HERE .. "/prices/latest_qty.lua",
     marketAge = 600, market = true,
     epoch = 1795940100,                                    -- 2026-11-29 08:15 UTC: just after latest.lua's hour
     build = 70170, interface = 16001, version = "1.60.1", locale = "enUS",
@@ -227,6 +231,8 @@ end
 -- ---------------------------------------------------------------------------
 local Client = {}
 Client.__index = Client
+
+local installEvents          -- defined with the event dispatcher, below
 
 function Stub.new(cfg)
     local C = setmetatable({}, Client)
@@ -554,7 +560,7 @@ end
 -- Events
 -- ---------------------------------------------------------------------------
 -- (plain functions on the client: the widget file calls them as C.registerEvent(frame, event))
-local function installEvents(C)
+function installEvents(C)
     function C.registerEvent(frame, event, units)
         local s = frame.__s
         s.events = s.events or {}
@@ -918,6 +924,8 @@ function Client:loadAddon()
             C:safecall("load " .. rel, chunk, C.cfg.addon, ns)
             C.loadTimes[#C.loadTimes + 1] = { file = rel, ms = (real.clock() - t0) * 1000 }
         end
+        -- cfg.afterFile(C, "Core/Solver.lua"): a test's chance to wrap something before later files see it
+        if C.cfg.afterFile then C.cfg.afterFile(C, rel) end
     end
     C.addonLoading = false
     C.loaded = true

@@ -1,0 +1,382 @@
+Monte Carlo of Project Income routes (/home/user/wow-soullink/.lab/extract/addon/ProjectIncome): tests/prices/latest.lua, skill 1-300, CRAFT_TIME 100 (as shipped), luck average, behind=next
+
+First Aid 1-300   2000 runs, seed 1
+  CRAFTS by step                              |  plan   avg* |    sim     sd   p10   p50   p90 | plan-sim  avg*-sim | +made
+   1     1-40   Linen Bandage                |    42   40.9 |   40.9    1.6    39    41    43 |     +1.1      -0.0 |   0.0
+   2    40-110  Anti-Venom                   |    82   78.8 |   78.9    3.6    75    79    83 |     +3.1      -0.1 |   0.0
+   3   110-180  Silk Bandage                 |    84   81.1 |   81.1    4.2    76    81    87 |     +2.9      -0.0 |   0.0
+   4   180-220  Heavy Silk Bandage           |    70   64.9 |   64.7    7.1    56    64    74 |     +5.3      +0.2 |   0.0
+   5   220-262  Runecloth Bandage            |    43   42.0 |   42.0    0.1    42    42    42 |     +1.0      -0.0 |   0.0
+   6   262-300  Heavy Runecloth Bandage      |    40   38.8 |   38.9    1.0    38    39    40 |     +1.1      -0.0 |   0.0
+  GOLD by step                                |  plan cost    avg* |  sim NET       sd      p10      p90 |      list | sim GROSS       sd      p10      p90
+   1     1-40   Linen Bandage                |     0.07g     0.07g |     0.07g    0.00g    0.07g    0.07g |     0.11g |     0.11g    0.00g    0.11g    0.12g
+   2    40-110  Anti-Venom                   |     0.08g     0.08g |     0.08g    0.00g    0.07g    0.08g |     0.77g |     0.74g    0.03g    0.70g    0.78g
+   3   110-180  Silk Bandage                 |     0.00g     0.00g |     0.00g    0.00g    0.00g    0.00g |     1.68g |     1.62g    0.08g    1.52g    1.74g
+   4   180-220  Heavy Silk Bandage           |     0.00g     0.00g |     0.00g    0.00g    0.00g    0.00g |     2.80g |     2.59g    0.29g    2.24g    2.96g
+   5   220-262  Runecloth Bandage            |     0.04g     0.04g |     0.04g    0.00g    0.04g    0.04g |     2.19g |     2.14g    0.01g    2.14g    2.14g
+   6   262-300  Heavy Runecloth Bandage      |     0.07g     0.07g |     0.07g    0.00g    0.07g    0.07g |     4.07g |     3.96g    0.10g    3.87g    4.07g
+      recipes and tools bought or made first    |     0.36g     0.36g |     0.36g                                      |     0.36g
+        F make-first step   F+ make-first merged with a run for skill   M makes its intermediates on the way
+        plan: step.crafts and step.cost as shown (luck included)   avg*: the planner's own average (step.attempts)
+        NET: materials less vendor sales, the sales credited to the step that made the item   +made: intermediate crafts
+  CRAFTS  plan 361 (planner's average 346.6)   sim mean 346.5  sd 9.0  p10 335  p50 346  p90 358   plan is  +4.2% of sim (its 94th percentile), the average  +0.0%
+  CASTS   every craft, intermediates and tools too: plan 361 (average 346.6)   sim mean 346.5  sd 9.0  p10 335  p50 346  p90 358
+  NET     plan cost 0.63g (steps 0.26g + recipes and tools 0.36g; planner's average 0.62g)   sim mean 0.62g  sd 0.00g  p10 0.62g  p50 0.62g  p90 0.63g   plan is  +1.3% of sim, the average  -0.0%
+  GROSS   shopping list 11.99g   sim mean 11.52g  sd 0.31g  p10 11.15g  p50 11.50g  p90 11.93g   list is  +4.1% of sim; vendor sales mean 10.90g
+  LIST    short of something in 44.0% of runs (the route itself says it lasts 52%, z 0.62); when short, 0.10g more to buy on average
+          bought in full it leaves 0.51g unused on average (4.3% of the list)
+          Silk Cloth                 list    224  used   210.6  short in  16.0% of runs, by 10.6
+          Linen Cloth                list     42  used    40.9  short in  15.2% of runs, by 1.9
+          Small Venom Sac            list     82  used    78.9  short in  15.0% of runs, by 2.8
+          Runecloth                  list    123  used   119.7  short in   7.0% of runs, by 1.6
+  (0.6s)
+
+Blacksmithing 1-300   2000 runs, seed 1
+  CRAFTS by step                              |  plan   avg* |    sim     sd   p10   p50   p90 | plan-sim  avg*-sim | +made
+   1     1-5    Rough Sharpening Stone       |     4    4.0 |    4.0    0.0     4     4     4 |     +0.0      +0.0 |   0.0
+   2F+   5-75   Rough Grinding Stone         |    94   94.0 |   94.1    7.7    85    93   104 |     -0.1      -0.1 |   0.0
+   3F   75-80   Heavy Grinding Stone         |     5    5.0 |    5.0    0.0     5     5     5 |     +0.0      +0.0 |   0.0
+   4    80-90   Big Bronze Knife             |    10   10.0 |   10.0    0.0    10    10    10 |     +0.0      +0.0 |   0.0
+   5    90-95   Rough Bronze Leggings        |     5    5.0 |    5.0    0.0     5     5     5 |     +0.0      +0.0 |   0.0
+   6    95-150  Bronze Shortsword            |    97   81.3 |   81.6    9.1    71    80    93 |    +15.4      -0.2 |   0.0
+   7   150-155  Green Iron Leggings          |     5    5.0 |    5.0    0.0     5     5     5 |     +0.0      +0.0 |   0.0
+   8M  155-165  Truesilver Skeleton Key      |     5    5.0 |    5.0    0.0     5     5     5 |     +0.0      +0.0 |   5.0
+   9F  165-185  Solid Grinding Stone         |   140  112.0 |  140.0    0.0   140   140   140 |     +0.0     -28.0 |   0.0
+  10   185-191  Truesilver Skeleton Key      |    27   16.9 |   16.9    5.8    10    16    25 |    +10.1      +0.0 |   0.0
+  11   191-215  Heavy Mithril Axe            |    26   24.5 |   24.5    0.7    24    24    25 |     +1.5      -0.0 |   0.0
+  12   215-225  Dazzling Mithril Rapier      |    10   10.0 |   10.0    0.0    10    10    10 |     +0.0      +0.0 |   0.0
+  13   225-232  Dense Weightstone            |     9    7.2 |    7.3    0.6     7     7     8 |     +1.7      -0.0 |   0.0
+  14   232-251  Dazzling Mithril Rapier      |    26   22.1 |   22.1    2.1    20    22    25 |     +3.9      +0.1 |   0.0
+  15   251-266  Runed Mithril Hammer         |    51   36.6 |   36.4    8.4    27    35    48 |    +14.6      +0.2 |   0.1
+  16   266-275  Thorium Boots                |     9    9.0 |    9.0    0.0     9     9     9 |     +0.0      +0.0 |   0.0
+  17   275-300  Thorium Leggings             |    28   25.6 |   25.6    0.8    25    25    27 |     +2.4      +0.0 |   0.0
+  GOLD by step                                |  plan cost    avg* |  sim NET       sd      p10      p90 |      list | sim GROSS       sd      p10      p90
+   1     1-5    Rough Sharpening Stone       |     0.00g     0.00g |     0.00g    0.00g    0.00g    0.00g |     0.00g |     0.00g    0.00g    0.00g    0.00g
+   2F+   5-75   Rough Grinding Stone         |     0.09g     0.09g |     0.09g    0.01g    0.09g    0.10g |     0.13g |     0.13g    0.01g    0.12g    0.15g
+   3F   75-80   Heavy Grinding Stone         |     0.53g     0.53g |     0.53g    0.00g    0.53g    0.53g |     0.53g |     0.53g    0.00g    0.53g    0.53g
+   4    80-90   Big Bronze Knife             |     0.23g     0.23g |     0.23g    0.00g    0.23g    0.23g |     1.66g |     1.66g    0.00g    1.66g    1.66g
+   5    90-95   Rough Bronze Leggings        |     0.03g     0.03g |     0.03g    0.00g    0.03g    0.03g |     0.51g |     0.51g    0.00g    0.51g    0.51g
+   6    95-150  Bronze Shortsword            |     0.00g     0.00g |    -0.03g    0.00g   -0.04g   -0.03g |    13.92g |    11.70g    1.31g   10.19g   13.35g
+   7   150-155  Green Iron Leggings          |     0.00g     0.00g |    -0.12g    0.00g   -0.12g   -0.12g |     1.33g |     1.33g    0.00g    1.33g    1.33g
+   8M  155-165  Truesilver Skeleton Key      |     0.54g     0.54g |     0.54g    0.00g    0.54g    0.54g |     1.17g |     1.17g    0.00g    1.17g    1.17g
+   9F  165-185  Solid Grinding Stone         |     9.30g     7.44g |     8.69g    0.21g    8.44g    8.98g |     9.30g |     9.30g    0.00g    9.30g    9.30g
+  10   185-191  Truesilver Skeleton Key      |     1.14g     0.72g |     0.71g    0.25g    0.42g    1.06g |     4.52g |     2.83g    0.97g    1.67g    4.18g
+  11   191-215  Heavy Mithril Axe            |     9.18g     8.63g |     8.64g    0.25g    8.47g    8.82g |    41.73g |    39.27g    1.15g   38.52g   40.12g
+  12   215-225  Dazzling Mithril Rapier      |     0.68g     0.68g |     0.68g    0.00g    0.68g    0.68g |    20.77g |    20.77g    0.00g   20.77g   20.77g
+  13   225-232  Dense Weightstone            |     0.20g     0.16g |     0.16g    0.01g    0.16g    0.18g |     0.27g |     0.22g    0.02g    0.21g    0.24g
+  14   232-251  Dazzling Mithril Rapier      |     1.76g     1.50g |     1.50g    0.15g    1.36g    1.70g |    54.00g |    45.80g    4.45g   41.54g   51.92g
+  15   251-266  Runed Mithril Hammer         |     8.59g     6.17g |     6.14g    1.43g    4.55g    8.08g |   119.05g |    85.04g   19.66g   63.03g  112.05g
+  16   266-275  Thorium Boots                |    46.59g    46.59g |    46.59g    0.00g   46.59g   46.59g |    55.90g |    55.90g    0.00g   55.90g   55.90g
+  17   275-300  Thorium Leggings             |   130.72g   119.47g |   119.47g    3.97g  116.72g  126.05g |   179.37g |   163.93g    5.44g  160.16g  172.97g
+      recipes and tools bought or made first    |     4.86g     4.86g |     4.86g                                      |     4.86g
+        F make-first step   F+ make-first merged with a run for skill   M makes its intermediates on the way
+        plan: step.crafts and step.cost as shown (luck included)   avg*: the planner's own average (step.attempts)
+        NET: materials less vendor sales, the sales credited to the step that made the item   +made: intermediate crafts
+  CRAFTS  plan 551 (planner's average 473.3)   sim mean 501.4  sd 15.9  p10 482  p50 500  p90 522   plan is  +9.9% of sim (its 100th percentile), the average  -5.6%
+  CASTS   every craft, intermediates and tools too: plan 556 (average 478.3)   sim mean 506.4  sd 16.1  p10 487  p50 505  p90 527
+  NET     plan cost 214.46g (steps 209.60g + recipes and tools 4.86g; planner's average 197.65g)   sim mean 198.72g  sd 4.36g  p10 194.38g  p50 197.49g  p90 204.74g   plan is  +7.9% of sim, the average  -0.5%
+  PROFIT  steps that sell for more than they cost bring in 0.16g a run, which the plan counts as nothing: with it the planner's average would be 197.49g,  -0.6% of sim
+  GROSS   shopping list 509.02g   sim mean 444.95g  sd 21.18g  p10 420.47g  p50 442.64g  p90 472.13g   list is +14.4% of sim; vendor sales mean 246.23g
+  LIST    short of something in 55.4% of runs (the route itself says it lasts 50%, z 1.69); when short, 1.18g more to buy on average
+          bought in full it leaves 64.73g unused on average (12.7% of the list)
+          Rough Stone                list    192  used   192.3  short in  44.6% of runs, by 14.0
+          Thick Leather              list    204  used   145.7  short in   5.5% of runs, by 24.6
+          Core of Earth              list    102  used    72.9  short in   5.5% of runs, by 12.3
+          Truesilver Bar             list     32  used    21.9  short in   5.1% of runs, by 4.7
+          Medium Leather             list    204  used   173.1  short in   4.8% of runs, by 15.2
+          Bronze Bar                 list    575  used   497.8  short in   4.8% of runs, by 38.0
+  WARNING step 8 (155-165) makes item 7966 on the way from 155, but the route's own learn rank for that recipe is 165
+  (0.9s)
+
+Leatherworking 1-300   2000 runs, seed 1
+  CRAFTS by step                              |  plan   avg* |    sim     sd   p10   p50   p90 | plan-sim  avg*-sim | +made
+   1     1-32   Light Armor Kit              |    32   31.0 |   31.0    0.2    31    31    31 |     +1.0      +0.0 |   0.0
+   2    32-56   Cured Light Hide             |    26   24.9 |   24.9    1.0    24    25    26 |     +1.1      +0.0 |   0.0
+   3    56-75   Embossed Leather Gloves      |    20   19.4 |   19.4    0.6    19    19    20 |     +0.6      -0.0 |   0.0
+   4F   75-102  Cured Medium Hide            |    39   38.0 |   39.0    0.0    39    39    39 |     +0.0      -1.0 |   0.0
+   5   102-105  Fine Leather Boots           |     6    4.1 |    3.9    2.0     2     4     7 |     +2.1      +0.2 |   0.0
+   6   105-140  Hillman's Shoulders          |    39   37.4 |   37.4    1.8    35    37    40 |     +1.6      +0.0 |   0.2
+   7   140-175  Raptor Hide Harness          |    51   46.3 |   46.6    5.3    41    46    54 |     +4.4      -0.3 |   0.0
+   8   175-180  Barbaric Harness             |     5    5.0 |    5.0    0.0     5     5     5 |     +0.0      +0.0 |   0.0
+   9   180-216  Nightscape Tunic             |    55   50.3 |   50.3    6.4    43    50    59 |     +4.7      -0.1 |   0.0
+  10   216-240  Nightscape Pants             |    40   35.3 |   35.3    5.1    29    35    42 |     +4.7      +0.0 |   0.0
+  11   240-250  Heavy Scorpid Vest           |    10   10.0 |   10.0    0.0    10    10    10 |     +0.0      +0.0 |   0.0
+  12   250-270  Chimeric Boots               |    20   20.0 |   20.0    0.0    20    20    20 |     +0.0      +0.0 |   0.0
+  13   270-290  Frostsaber Leggings          |    26   23.4 |   23.3    2.3    21    23    26 |     +2.7      +0.1 |   0.0
+  14   290-300  Frostsaber Gloves            |    16   13.4 |   13.4    2.3    11    13    16 |     +2.6      +0.0 |   0.0
+  GOLD by step                                |  plan cost    avg* |  sim NET       sd      p10      p90 |      list | sim GROSS       sd      p10      p90
+   1     1-32   Light Armor Kit              |     0.10g     0.10g |     0.10g    0.00g    0.10g    0.10g |     0.15g |     0.14g    0.00g    0.14g    0.14g
+   2    32-56   Cured Light Hide             |     0.06g     0.06g |     0.06g    0.00g    0.06g    0.06g |     0.35g |     0.33g    0.01g    0.32g    0.35g
+   3    56-75   Embossed Leather Gloves      |     0.17g     0.17g |     0.17g    0.01g    0.17g    0.17g |     0.32g |     0.31g    0.01g    0.30g    0.32g
+   4F   75-102  Cured Medium Hide            |     1.56g     1.52g |     1.52g    0.03g    1.48g    1.56g |     1.56g |     1.56g    0.00g    1.56g    1.56g
+   5   102-105  Fine Leather Boots           |     0.06g     0.04g |     0.04g    0.02g    0.02g    0.07g |     0.21g |     0.13g    0.07g    0.07g    0.24g
+   6   105-140  Hillman's Shoulders          |     0.00g     0.00g |    -2.78g    0.12g   -2.94g   -2.60g |     1.77g |     1.71g    0.11g    1.59g    1.86g
+   7   140-175  Raptor Hide Harness          |     0.16g     0.15g |     0.15g    0.02g    0.13g    0.17g |    15.95g |    14.56g    1.65g   12.82g   16.89g
+   8   175-180  Barbaric Harness             |     0.38g     0.38g |     0.38g    0.00g    0.38g    0.38g |     1.75g |     1.75g    0.00g    1.75g    1.75g
+   9   180-216  Nightscape Tunic             |     0.00g     0.00g |    -3.21g    0.41g   -3.76g   -2.74g |    29.33g |    26.85g    3.41g   22.93g   31.46g
+  10   216-240  Nightscape Pants             |     7.83g     6.91g |     6.90g    1.01g    5.68g    8.22g |    42.66g |    37.61g    5.48g   30.93g   44.80g
+  11   240-250  Heavy Scorpid Vest           |     9.74g     9.74g |     9.74g    0.00g    9.74g    9.74g |    26.35g |    26.35g    0.00g   26.35g   26.35g
+  12   250-270  Chimeric Boots               |    10.75g    10.75g |    10.75g    0.00g   10.75g   10.75g |    33.81g |    33.81g    0.00g   33.81g   33.81g
+  13   270-290  Frostsaber Leggings          |    15.47g    13.91g |    13.88g    1.37g   12.49g   15.47g |    59.70g |    53.55g    5.29g   48.22g   59.70g
+  14   290-300  Frostsaber Gloves            |    24.73g    20.67g |    20.66g    3.49g   17.00g   24.73g |    39.94g |    33.37g    5.64g   27.46g   39.94g
+      recipes and tools bought or made first    |     4.11g     4.11g |     4.11g                                      |     4.11g
+        F make-first step   F+ make-first merged with a run for skill   M makes its intermediates on the way
+        plan: step.crafts and step.cost as shown (luck included)   avg*: the planner's own average (step.attempts)
+        NET: materials less vendor sales, the sales credited to the step that made the item   +made: intermediate crafts
+  CRAFTS  plan 385 (planner's average 358.5)   sim mean 359.5  sd 10.6  p10 346  p50 359  p90 373   plan is  +7.1% of sim (its 98th percentile), the average  -0.3%
+  CASTS   every craft, intermediates and tools too: plan 385 (average 358.5)   sim mean 359.8  sd 10.7  p10 346  p50 359  p90 374
+  NET     plan cost 75.13g (steps 71.02g + recipes and tools 4.11g; planner's average 68.51g)   sim mean 62.48g  sd 3.96g  p10 57.75g  p50 62.01g  p90 67.71g   plan is +20.3% of sim, the average  +9.7%
+  PROFIT  steps that sell for more than they cost bring in 5.99g a run, which the plan counts as nothing: with it the planner's average would be 62.52g,  +0.1% of sim
+  GROSS   shopping list 257.95g   sim mean 236.15g  sd 10.22g  p10 223.74g  p50 235.33g  p90 249.51g   list is  +9.2% of sim; vendor sales mean 173.68g
+  LIST    short of something in 50.9% of runs (the route itself says it lasts 50%, z 0.74); when short, 2.23g more to buy on average
+          bought in full it leaves 22.93g unused on average (8.9% of the list)
+          Heavy Leather              list    274  used   256.2  short in  16.0% of runs, by 18.2
+          Raptor Hide                list    306  used   279.3  short in  16.0% of runs, by 27.3
+          Fine Thread                list    151  used   140.5  short in  14.4% of runs, by 8.6
+          Salt                       list     65  used    64.1  short in  13.9% of runs, by 1.7
+          Medium Leather             list    156  used   149.7  short in  12.4% of runs, by 7.7
+          Medium Hide                list     39  used    39.2  short in  12.4% of runs, by 1.9
+  BEHIND  step 4 (75-102 Cured Medium Hide) ends short of 102 in 29.9% of runs, by 1.4 points; 0.00 extra crafts of it a run
+  (0.8s)
+
+Alchemy 1-300   2000 runs, seed 1
+  CRAFTS by step                              |  plan   avg* |    sim     sd   p10   p50   p90 | plan-sim  avg*-sim | +made
+   1     1-11   Elixir of Minor Force        |    10   10.0 |   10.0    0.0    10    10    10 |     +0.0      +0.0 |   0.0
+   2    11-68   Elixir of Minor Defense      |    62   59.5 |   59.5    1.8    57    59    62 |     +2.5      -0.0 |   0.0
+   3    68-95   Rage Potion                  |    28   27.3 |   27.3    0.5    27    27    28 |     +0.7      +0.0 |   0.0
+   4    95-130  Discolored Healing Potion    |    35   35.0 |   35.0    0.0    35    35    35 |     +0.0      +0.0 |   0.0
+   5   130-159  Fire Oil                     |    34   31.6 |   31.6    1.9    29    31    34 |     +2.4      -0.0 |   0.0
+   6   159-195  Greater Discolored Healing P |    47   43.2 |   43.3    3.5    39    43    48 |     +3.7      -0.0 |   0.0
+   7   195-240  Elixir of Defense            |    63   58.4 |   58.3    4.9    52    58    65 |     +4.7      +0.1 |   0.0
+   8F  240-260  Stonescale Oil               |    46   43.0 |   46.0    0.0    46    46    46 |     +0.0      -3.0 |   0.0
+   9   260-265  Elixir of Greater Agility    |     8    6.1 |    6.3    1.3     5     6     8 |     +1.7      -0.3 |   0.0
+  10   265-300  Elixir of Greater Defense    |    46   42.2 |   42.3    3.3    38    42    47 |     +3.7      -0.0 |   0.3
+  GOLD by step                                |  plan cost    avg* |  sim NET       sd      p10      p90 |      list | sim GROSS       sd      p10      p90
+   1     1-11   Elixir of Minor Force        |     0.00g     0.00g |    -0.01g    0.00g   -0.01g   -0.01g |     0.02g |     0.02g    0.00g    0.02g    0.02g
+   2    11-68   Elixir of Minor Defense      |     0.49g     0.47g |     0.47g    0.01g    0.45g    0.49g |     0.52g |     0.50g    0.02g    0.48g    0.52g
+   3    68-95   Rage Potion                  |     0.53g     0.52g |     0.52g    0.01g    0.52g    0.53g |     0.62g |     0.60g    0.01g    0.60g    0.62g
+   4    95-130  Discolored Healing Potion    |     0.32g     0.32g |     0.32g    0.00g    0.32g    0.32g |     0.58g |     0.58g    0.00g    0.58g    0.58g
+   5   130-159  Fire Oil                     |     0.05g     0.05g |     0.05g    0.00g    0.05g    0.05g |     0.14g |     0.13g    0.01g    0.12g    0.14g
+   6   159-195  Greater Discolored Healing P |     0.77g     0.70g |     0.71g    0.06g    0.64g    0.78g |     1.35g |     1.25g    0.10g    1.12g    1.38g
+   7   195-240  Elixir of Defense            |     2.67g     2.48g |     2.47g    0.21g    2.20g    2.76g |     3.93g |     3.64g    0.31g    3.24g    4.06g
+   8F  240-260  Stonescale Oil               |     0.99g     0.92g |     0.89g    0.07g    0.79g    0.99g |     0.99g |     0.99g    0.00g    0.99g    0.99g
+   9   260-265  Elixir of Greater Agility    |     1.67g     1.27g |     1.33g    0.27g    1.05g    1.67g |     2.15g |     1.71g    0.34g    1.35g    2.15g
+  10   265-300  Elixir of Greater Defense    |     7.81g     7.17g |     7.18g    0.58g    6.45g    8.00g |    10.11g |     9.30g    0.75g    8.35g   10.35g
+      recipes and tools bought or made first    |     2.23g     2.23g |     2.23g                                      |     2.23g
+        F make-first step   F+ make-first merged with a run for skill   M makes its intermediates on the way
+        plan: step.crafts and step.cost as shown (luck included)   avg*: the planner's own average (step.attempts)
+        NET: materials less vendor sales, the sales credited to the step that made the item   +made: intermediate crafts
+  CRAFTS  plan 379 (planner's average 356.3)   sim mean 359.6  sd 7.6  p10 350  p50 359  p90 370   plan is  +5.4% of sim (its 99th percentile), the average  -0.9%
+  CASTS   every craft, intermediates and tools too: plan 379 (average 356.3)   sim mean 359.9  sd 7.9  p10 350  p50 359  p90 370
+  NET     plan cost 17.54g (steps 15.30g + recipes and tools 2.23g; planner's average 16.13g)   sim mean 16.16g  sd 0.74g  p10 15.24g  p50 16.10g  p90 17.13g   plan is  +8.5% of sim, the average  -0.1%
+  PROFIT  steps that sell for more than they cost bring in 0.01g a run, which the plan counts as nothing: with it the planner's average would be 16.13g,  -0.2% of sim
+  GROSS   shopping list 22.64g   sim mean 20.93g  sd 0.89g  p10 19.84g  p50 20.86g  p90 22.11g   list is  +8.2% of sim; vendor sales mean 4.78g
+  LIST    short of something in 43.0% of runs (the route itself says it lasts 53%, z 0.85); when short, 0.18g more to buy on average
+          bought in full it leaves 1.78g unused on average (7.9% of the list)
+          Wild Steelbloom            list     63  used    58.3  short in  14.4% of runs, by 3.9
+          Stonescale Eel             list     46  used    46.3  short in  10.7% of runs, by 2.7
+          Murloc Eye                 list     82  used    78.3  short in  10.5% of runs, by 3.1
+          Kingsblood                 list     47  used    43.3  short in  10.5% of runs, by 3.1
+          Goldthorn                  list     71  used    64.7  short in   9.9% of runs, by 3.7
+          Leaded Vial                list    191  used   182.9  short in   8.8% of runs, by 4.2
+  BEHIND  step 8 (240-260 Stonescale Oil) ends short of 260 in 22.4% of runs, by 1.1 points; 0.00 extra crafts of it a run
+  (0.7s)
+
+Cooking 1-300   2000 runs, seed 1
+  CRAFTS by step                              |  plan   avg* |    sim     sd   p10   p50   p90 | plan-sim  avg*-sim | +made
+   1     1-60   Slitherskin Mackerel         |    65   62.5 |   62.6    2.2    60    62    66 |     +2.4      -0.1 |   0.0
+   2    60-110  Blood Sausage                |    53   51.3 |   51.4    1.3    50    51    53 |     +1.6      -0.0 |   0.0
+   3   110-156  Gooey Spider Cake            |    47   46.4 |   46.4    0.6    46    46    47 |     +0.6      +0.0 |   0.0
+   4   156-175  Goblin Deviled Clams         |    22   20.3 |   20.3    1.3    19    20    22 |     +1.7      +0.0 |   0.0
+   5   175-210  Rockscale Cod                |    46   42.2 |   42.4    3.5    38    42    47 |     +3.6      -0.1 |   0.0
+   6   210-225  Spider Sausage               |    15   15.0 |   15.0    0.0    15    15    15 |     +0.0      +0.0 |   0.0
+   7   225-300  Spotted Yellowtail           |   131  119.8 |  119.7   13.0   104   118   137 |    +11.3      +0.1 |   0.0
+  GOLD by step                                |  plan cost    avg* |  sim NET       sd      p10      p90 |      list | sim GROSS       sd      p10      p90
+   1     1-60   Slitherskin Mackerel         |     0.08g     0.08g |     0.08g    0.00g    0.07g    0.08g |     0.08g |     0.08g    0.00g    0.08g    0.09g
+   2    60-110  Blood Sausage                |     0.00g     0.00g |    -0.02g    0.00g   -0.02g   -0.02g |     0.40g |     0.39g    0.01g    0.38g    0.40g
+   3   110-156  Gooey Spider Cake            |     0.05g     0.05g |     0.05g    0.00g    0.05g    0.05g |     0.52g |     0.51g    0.01g    0.51g    0.52g
+   4   156-175  Goblin Deviled Clams         |     0.01g     0.01g |     0.01g    0.00g    0.01g    0.01g |     0.22g |     0.20g    0.01g    0.19g    0.22g
+   5   175-210  Rockscale Cod                |     0.00g     0.00g |    -0.01g    0.00g   -0.01g   -0.01g |     0.02g |     0.02g    0.00g    0.02g    0.02g
+   6   210-225  Spider Sausage               |     0.09g     0.09g |     0.09g    0.00g    0.09g    0.09g |     0.54g |     0.54g    0.00g    0.54g    0.54g
+   7   225-300  Spotted Yellowtail           |     0.42g     0.38g |     0.38g    0.04g    0.33g    0.44g |     0.48g |     0.44g    0.05g    0.38g    0.51g
+      recipes and tools bought or made first    |     2.84g     2.84g |     2.84g                                      |     2.84g
+        F make-first step   F+ make-first merged with a run for skill   M makes its intermediates on the way
+        plan: step.crafts and step.cost as shown (luck included)   avg*: the planner's own average (step.attempts)
+        NET: materials less vendor sales, the sales credited to the step that made the item   +made: intermediate crafts
+  CRAFTS  plan 379 (planner's average 357.6)   sim mean 357.8  sd 13.7  p10 341  p50 357  p90 376   plan is  +5.9% of sim (its 94th percentile), the average  -0.0%
+  CASTS   every craft, intermediates and tools too: plan 379 (average 357.6)   sim mean 357.8  sd 13.7  p10 341  p50 357  p90 376
+  NET     plan cost 3.48g (steps 0.65g + recipes and tools 2.84g; planner's average 3.44g)   sim mean 3.41g  sd 0.04g  p10 3.37g  p50 3.41g  p90 3.47g   plan is  +2.0% of sim, the average  +0.9%
+  PROFIT  steps that sell for more than they cost bring in 0.03g a run, which the plan counts as nothing: with it the planner's average would be 3.42g,  +0.0% of sim
+  GROSS   shopping list 5.11g   sim mean 5.02g  sd 0.05g  p10 4.96g  p50 5.02g  p90 5.09g   list is  +1.6% of sim; vendor sales mean 1.61g
+  LIST    short of something in 47.8% of runs (the route itself says it lasts 51%, z 0.82); when short, 0.02g more to buy on average
+          bought in full it leaves 0.09g unused on average (1.8% of the list)
+          Raw Spotted Yellowtail     list    131  used   119.7  short in  17.9% of runs, by 9.2
+          Raw Rockscale Cod          list     46  used    42.4  short in  12.3% of runs, by 2.9
+          Raw Slitherskin Mackerel   list     65  used    62.6  short in  10.3% of runs, by 2.0
+          Tangy Clam Meat            list     22  used    20.3  short in   6.6% of runs, by 1.5
+          Gooey Spider Leg           list     94  used    92.8  short in   6.4% of runs, by 2.4
+          Boar Intestines            list     53  used    51.4  short in   6.3% of runs, by 1.5
+  (0.5s)
+
+Tailoring 1-300   2000 runs, seed 1
+  CRAFTS by step                              |  plan   avg* |    sim     sd   p10   p50   p90 | plan-sim  avg*-sim | +made
+   1F+   1-45   Bolt of Linen Cloth          |    64   62.3 |   62.5    7.2    54    62    72 |     +1.5      -0.2 |   0.0
+   2    45-55   Linen Belt                   |    12   10.3 |   10.3    0.6    10    10    11 |     +1.7      -0.0 |   0.0
+   3F   55-80   Bolt of Woolen Cloth         |    35   29.0 |   35.0    0.0    35    35    35 |     +0.0      -6.0 |   0.0
+   4    80-100  Woolen Cape                  |    35   29.0 |   27.8    4.1    23    27    33 |     +7.2      +1.2 |   0.1
+   5F  100-120  Bolt of Silk Cloth           |   196  188.0 |  196.0    0.0   196   196   196 |     +0.0      -8.0 |   0.0
+   6   120-140  Small Silk Pack              |    20   20.0 |   20.0    0.0    20    20    20 |     +0.0      +0.0 |   0.0
+   7F  140-150  Bolt of Mageweave            |    32   26.0 |   32.0    0.0    32    32    32 |     +0.0      -6.0 |   0.0
+   8   150-180  Long Silken Cloak            |    34   31.9 |   31.8    1.5    30    32    34 |     +2.2      +0.1 |   0.4
+   9   180-192  White Bandit Mask            |    20   16.0 |   15.9    2.8    13    15    20 |     +4.1      +0.0 |   0.0
+  10   192-195  Black Mageweave Leggings     |     6    4.1 |    4.1    1.2     3     4     6 |     +1.9      -0.0 |   0.1
+  11M  195-205  Runecloth Belt               |     3    2.5 |    2.0    0.0     2     2     2 |     +1.0      +0.5 |   8.0
+  12F  205-215  Bolt of Runecloth            |   711  608.0 |  711.0    0.0   711   711   711 |     +0.0    -103.0 |   0.0
+  13   215-230  Runecloth Belt               |    17   15.4 |   15.4    0.6    15    15    16 |     +1.6      -0.0 |   0.0
+  14   230-265  Brightcloth Cloak            |    54   47.0 |   46.9    5.0    41    46    53 |     +7.1      +0.1 |   0.0
+  15   265-300  Wizardweave Turban           |    74   61.3 |   61.3    9.1    50    61    73 |    +12.7      +0.0 |   1.5
+  GOLD by step                                |  plan cost    avg* |  sim NET       sd      p10      p90 |      list | sim GROSS       sd      p10      p90
+   1F+   1-45   Bolt of Linen Cloth          |     0.13g     0.13g |     0.13g    0.01g    0.12g    0.14g |     0.35g |     0.34g    0.04g    0.29g    0.39g
+   2    45-55   Linen Belt                   |     0.00g     0.00g |    -0.01g    0.00g   -0.01g   -0.01g |     0.01g |     0.01g    0.00g    0.01g    0.01g
+   3F   55-80   Bolt of Woolen Cloth         |     1.28g     1.06g |     1.21g    0.04g    1.16g    1.26g |     1.28g |     1.28g    0.00g    1.28g    1.28g
+   4    80-100  Woolen Cape                  |     0.00g     0.00g |    -0.13g    0.03g   -0.15g   -0.10g |     0.33g |     0.27g    0.06g    0.22g    0.31g
+   5F  100-120  Bolt of Silk Cloth           |    15.68g    15.04g |    15.14g    0.31g   14.72g   15.68g |    15.68g |    15.68g    0.00g   15.68g   15.68g
+   6   120-140  Small Silk Pack              |     0.00g     0.00g |    -2.53g    0.00g   -2.53g   -2.53g |     1.47g |     1.47g    0.00g    1.47g    1.47g
+   7F  140-150  Bolt of Mageweave            |     9.09g     7.38g |     8.10g    0.44g    7.59g    8.71g |     9.09g |     9.09g    0.00g    9.09g    9.09g
+   8   150-180  Long Silken Cloak            |     0.00g     0.00g |    -5.64g    0.22g   -5.91g   -5.34g |     2.44g |     2.31g    0.23g    2.15g    2.44g
+   9   180-192  White Bandit Mask            |     0.00g     0.00g |    -3.73g    0.65g   -4.68g   -3.04g |     4.05g |     3.22g    0.56g    2.63g    4.05g
+  10   192-195  Black Mageweave Leggings     |     0.00g     0.00g |    -1.35g    0.38g   -2.00g   -1.00g |     0.90g |     0.64g    0.27g    0.45g    0.90g
+  11M  195-205  Runecloth Belt               |     2.11g     1.75g |     1.91g    0.00g    1.91g    1.91g |     3.64g |     2.94g    0.00g    2.94g    2.94g
+  12F  205-215  Bolt of Runecloth            |   180.95g   154.74g |   158.39g   10.98g  144.55g  174.15g |   180.95g |   180.95g    0.00g  180.95g  180.95g
+  13   215-230  Runecloth Belt               |     0.00g     0.00g |    -0.95g    0.04g   -0.98g   -0.92g |     7.64g |     6.92g    0.29g    6.75g    7.20g
+  14   230-265  Brightcloth Cloak            |     0.00g     0.00g |   -15.93g    1.71g  -18.01g  -13.94g |    34.11g |    29.61g    3.18g   25.90g   33.48g
+  15   265-300  Wizardweave Turban           |    38.59g    31.99g |    32.36g    6.46g   26.07g   38.07g |   133.07g |   110.67g   17.80g   89.92g  131.28g
+      recipes and tools bought or made first    |   163.25g   163.25g |   163.25g                                      |   163.25g
+        F make-first step   F+ make-first merged with a run for skill   M makes its intermediates on the way
+        plan: step.crafts and step.cost as shown (luck included)   avg*: the planner's own average (step.attempts)
+        NET: materials less vendor sales, the sales credited to the step that made the item   +made: intermediate crafts
+  CRAFTS  plan 1313 (planner's average 1150.8)   sim mean 1272.1  sd 13.9  p10 1255  p50 1272  p90 1290   plan is  +3.2% of sim (its 99th percentile), the average  -9.5%
+  CASTS   every craft, intermediates and tools too: plan 1322 (average 1158.3)   sim mean 1282.2  sd 20.6  p10 1263  p50 1280  p90 1300
+  NET     plan cost 411.08g (steps 247.83g + recipes and tools 163.25g; planner's average 375.35g)   sim mean 350.23g  sd 16.23g  p10 330.53g  p50 348.87g  p90 370.86g   plan is +17.4% of sim, the average  +7.2%
+  PROFIT  steps that sell for more than they cost bring in 30.26g a run, which the plan counts as nothing: with it the planner's average would be 345.10g,  -1.5% of sim
+  GROSS   shopping list 558.27g   sim mean 528.65g  sd 18.24g  p10 507.74g  p50 527.01g  p90 549.79g   list is  +5.6% of sim; vendor sales mean 178.42g
+  LIST    short of something in 54.4% of runs (the route itself says it lasts 50%, z 1.28); when short, 2.46g more to buy on average
+          bought in full it leaves 30.96g unused on average (5.5% of the list)
+          Linen Cloth                list    128  used   125.1  short in  35.5% of runs, by 12.5
+          Star Ruby                  list     74  used    61.3  short in   8.1% of runs, by 6.7
+          Dream Dust                 list    296  used   245.3  short in   8.1% of runs, by 26.7
+          Gold Bar                   list    108  used    93.8  short in   7.2% of runs, by 8.0
+          Bleach                     list     20  used    15.9  short in   6.7% of runs, by 2.7
+          Heavy Silken Thread        list     20  used    15.9  short in   6.7% of runs, by 2.7
+  BEHIND  step 3 (55-80 Bolt of Woolen Cloth) ends short of 80 in 8.0% of runs, by 1.2 points; 0.00 extra crafts of it a run
+  BEHIND  step 7 (140-150 Bolt of Mageweave) ends short of 150 in 1.5% of runs, by 1.0 points; 0.00 extra crafts of it a run
+  WARNING step 11 (195-205) makes item 14048 on the way from 195, but the route's own learn rank for that recipe is 205
+  (1.4s)
+
+Engineering 1-300   2000 runs, seed 1
+  CRAFTS by step                              |  plan   avg* |    sim     sd   p10   p50   p90 | plan-sim  avg*-sim | +made
+   1     1-31   Rough Blasting Powder        |    49   34.4 |   34.4    2.7    31    34    38 |    +14.6      -0.0 |   0.0
+   2    31-50   Handful of Copper Bolts      |    26   19.8 |   19.8    1.0    19    20    21 |     +6.2      +0.0 |   0.0
+   3    50-65   Copper Tube                  |    15   15.0 |   15.0    0.0    15    15    15 |     +0.0      +0.0 |   0.0
+   4    65-110  Large Copper Bomb            |    48   45.2 |   45.2    0.5    45    45    46 |     +2.8      -0.0 |   0.0
+   5F  110-116  Gold Power Core              |    16    6.0 |   16.0    0.0    16    16    16 |     +0.0     -10.0 |   0.0
+   6   116-155  Bronze Framework             |    46   40.0 |   30.0    1.1    29    30    31 |    +16.0     +10.0 |   0.0
+   7F  155-195  Solid Blasting Powder        |   190  108.0 |  190.0    0.0   190   190   190 |     +0.0     -82.0 |   0.0
+   8   195-200  Gyrochronatom                |    47   15.6 |   15.5    6.0     9    15    23 |    +31.5      +0.0 |   0.0
+   9   200-230  Large Seaforium Charge       |    95   54.0 |   53.9    7.8    45    53    64 |    +41.1      +0.1 |   0.0
+  10M  230-240  Dense Dynamite               |     4    3.3 |    3.0    0.0     3     3     3 |     +1.0      +0.3 |   7.0
+  11F  240-260  Dense Blasting Powder        |    15   15.0 |   39.3   11.6    27    37    53 |    -24.3     -24.3 |   0.0
+  12   260-285  Thorium Widget               |    31   25.6 |   25.6    0.8    25    25    27 |     +5.4      +0.0 |   0.0
+  13   285-300  Thorium Shells               |    15   15.0 |   15.0    0.0    15    15    15 |     +0.0      +0.0 |   0.0
+  GOLD by step                                |  plan cost    avg* |  sim NET       sd      p10      p90 |      list | sim GROSS       sd      p10      p90
+   1     1-31   Rough Blasting Powder        |     0.01g     0.01g |     0.01g    0.00g    0.01g    0.01g |     0.03g |     0.02g    0.00g    0.02g    0.03g
+   2    31-50   Handful of Copper Bolts      |     0.24g     0.18g |     0.18g    0.01g    0.17g    0.19g |     0.27g |     0.20g    0.01g    0.20g    0.22g
+   3    50-65   Copper Tube                  |     0.28g     0.28g |     0.28g    0.00g    0.28g    0.28g |     0.46g |     0.46g    0.00g    0.46g    0.46g
+   4    65-110  Large Copper Bomb            |     0.15g     0.14g |     0.14g    0.00g    0.14g    0.15g |     2.67g |     2.52g    0.03g    2.51g    2.56g
+   5F  110-116  Gold Power Core              |     1.46g     0.55g |     0.64g    0.15g    0.48g    0.83g |     1.46g |     1.46g    0.00g    1.46g    1.46g
+   6   116-155  Bronze Framework             |     0.00g     0.00g |    -0.14g    0.00g   -0.14g   -0.13g |     2.55g |     1.66g    0.06g    1.61g    1.72g
+   7F  155-195  Solid Blasting Powder        |     6.31g     3.59g |     4.25g    0.39g    3.81g    4.76g |     6.31g |     6.31g    0.00g    6.31g    6.31g
+   8   195-200  Gyrochronatom                |     0.00g     0.00g |    -0.67g    0.26g   -0.99g   -0.39g |     1.50g |     0.50g    0.19g    0.29g    0.74g
+   9   200-230  Large Seaforium Charge       |     0.00g     0.00g |    -2.39g    0.34g   -2.84g   -1.99g |     4.34g |     2.47g    0.36g    2.06g    2.92g
+  10M  230-240  Dense Dynamite               |     0.69g     0.58g |     0.58g    0.00g    0.58g    0.58g |     1.09g |     0.88g    0.00g    0.88g    0.88g
+  11F  240-260  Dense Blasting Powder        |     0.91g     0.91g |     1.74g    0.41g    1.31g    2.23g |     0.91g |     2.38g    0.70g    1.63g    3.20g
+  12   260-285  Thorium Widget               |    15.47g    12.77g |    12.76g    0.42g   12.47g   13.47g |    23.22g |    19.16g    0.63g   18.73g   20.22g
+  13   285-300  Thorium Shells               |     3.98g     3.98g |     3.98g    0.00g    3.98g    3.98g |     6.98g |     6.98g    0.00g    6.98g    6.98g
+      recipes and tools bought or made first    |     4.18g     4.18g |     4.19g                                      |     4.19g
+        F make-first step   F+ make-first merged with a run for skill   M makes its intermediates on the way
+        plan: step.crafts and step.cost as shown (luck included)   avg*: the planner's own average (step.attempts)
+        NET: materials less vendor sales, the sales credited to the step that made the item   +made: intermediate crafts
+  CRAFTS  plan 597 (planner's average 396.9)   sim mean 502.9  sd 15.5  p10 485  p50 501  p90 523   plan is +18.7% of sim (its 100th percentile), the average -21.1%
+  CASTS   every craft, intermediates and tools too: plan 606 (average 404.6)   sim mean 510.9  sd 15.6  p10 493  p50 509  p90 531
+  NET     plan cost 33.68g (steps 29.50g + recipes and tools 4.18g; planner's average 27.16g)   sim mean 25.58g  sd 0.59g  p10 24.92g  p50 25.48g  p90 26.36g   plan is +31.7% of sim, the average  +6.2%
+  PROFIT  steps that sell for more than they cost bring in 3.19g a run, which the plan counts as nothing: with it the planner's average would be 23.97g,  -6.3% of sim
+  GROSS   shopping list 55.99g   sim mean 49.19g  sd 1.03g  p10 48.00g  p50 49.07g  p90 50.55g   list is +13.8% of sim; vendor sales mean 23.61g
+  LIST    short of something in 100.0% of runs (the route itself says it lasts 56%, z 5.27); when short, 1.41g more to buy on average
+          bought in full it leaves 8.21g unused on average (14.7% of the list)
+          Dense Stone                list     46  used    92.7  short in 100.0% of runs, by 46.7
+          Refreshing Spring Water    list     95  used    53.9  short in   0.1% of runs, by 10.0
+          Iron Bar                   list     47  used    15.5  short in   0.1% of runs, by 9.0
+          Gold Bar                   list     16  used    16.0  short in   0.1% of runs, by 3.0
+          Heavy Leather              list    190  used   107.9  short in   0.1% of runs, by 20.0
+          Solid Stone                list    380  used   380.0  short in   0.1% of runs, by 40.0
+  BEHIND  step 7 (155-195 Solid Blasting Powder) ends short of 195 in 0.4% of runs, by 1.0 points; 0.00 extra crafts of it a run
+  BEHIND  step 11 (240-260 Dense Blasting Powder) ends short of 260 in 100.0% of runs, by 5.9 points; 24.33 extra crafts of it a run
+  WARNING step 10 (230-240) makes item 15992 on the way from 230, but the route's own learn rank for that recipe is 240
+  (0.9s)
+
+Enchanting 1-300   2000 runs, seed 1
+  CRAFTS by step                              |  plan   avg* |    sim     sd   p10   p50   p90 | plan-sim  avg*-sim | +made
+   1     1-21   Enchant Bracer - Inferior St |    20   20.0 |   19.0    0.0    19    19    19 |     +1.0      +1.0 |   0.0
+   2    21-35   Enchant Bracer - Minor Defle |    14   14.0 |   14.0    0.0    14    14    14 |     +0.0      +0.0 |   0.0
+   3    35-76   Lesser Magic Wand            |    41   41.0 |   41.0    0.0    41    41    41 |     +0.0      +0.0 |   0.0
+   4    76-142  Greater Magic Wand           |   107   96.4 |   96.6    9.3    85    96   109 |    +10.4      -0.2 |   0.0
+   5   142-150  Enchant Bracer - Lesser Stam |     8    8.0 |    7.3    0.5     7     7     8 |     +0.7      +0.7 |   0.0
+   6   150-175  Minor Mana Oil               |    43   36.3 |   36.4    5.2    30    36    43 |     +6.6      -0.1 |   0.0
+   7   175-200  Enchant Boots - Lesser Agili |    36   32.2 |   31.3    3.5    27    31    36 |     +4.7      +1.0 |   0.0
+   8   200-250  Enchant Gloves - Agility     |    61   57.2 |   56.2    3.5    52    56    61 |     +4.8      +1.0 |   0.0
+   9   250-275  Lesser Mana Oil              |    43   36.3 |   36.2    5.1    30    35    43 |     +6.8      +0.1 |   0.0
+  10   275-300  Wizard Oil                   |    43   36.3 |   36.3    5.3    30    35    43 |     +6.7      +0.0 |   0.0
+  GOLD by step                                |  plan cost    avg* |  sim NET       sd      p10      p90 |      list | sim GROSS       sd      p10      p90
+   1     1-21   Enchant Bracer - Inferior St |     0.02g     0.02g |     0.02g    0.00g    0.02g    0.02g |     0.02g |     0.02g    0.00g    0.02g    0.02g
+   2    21-35   Enchant Bracer - Minor Defle |     0.19g     0.19g |     0.19g    0.00g    0.19g    0.19g |     0.19g |     0.19g    0.00g    0.19g    0.19g
+   3    35-76   Lesser Magic Wand            |     0.00g     0.00g |    -1.37g    0.00g   -1.37g   -1.37g |     0.71g |     0.71g    0.00g    0.71g    0.71g
+   4    76-142  Greater Magic Wand           |     0.00g     0.00g |   -11.86g    1.15g  -13.37g  -10.43g |     3.30g |     2.98g    0.29g    2.62g    3.36g
+   5   142-150  Enchant Bracer - Lesser Stam |     0.34g     0.34g |     0.31g    0.02g    0.30g    0.34g |     0.34g |     0.31g    0.02g    0.30g    0.34g
+   6   150-175  Minor Mana Oil               |     0.00g     0.00g |    -0.16g    0.02g   -0.19g   -0.13g |     4.11g |     3.48g    0.49g    2.87g    4.11g
+   7   175-200  Enchant Boots - Lesser Agili |     1.55g     1.39g |     1.34g    0.15g    1.16g    1.55g |     1.55g |     1.34g    0.15g    1.16g    1.55g
+   8   200-250  Enchant Gloves - Agility     |     5.53g     5.19g |     5.10g    0.31g    4.72g    5.53g |     5.53g |     5.10g    0.31g    4.72g    5.53g
+   9   250-275  Lesser Mana Oil              |     8.82g     7.44g |     7.43g    1.05g    6.15g    8.82g |    13.12g |    11.05g    1.56g    9.15g   13.12g
+  10   275-300  Wizard Oil                   |    38.99g    32.90g |    32.87g    4.80g   27.20g   38.99g |    43.29g |    36.50g    5.33g   30.20g   43.29g
+      recipes and tools bought or made first    |     4.95g     4.95g |     4.95g                                      |     4.95g
+        F make-first step   F+ make-first merged with a run for skill   M makes its intermediates on the way
+        plan: step.crafts and step.cost as shown (luck included)   avg*: the planner's own average (step.attempts)
+        NET: materials less vendor sales, the sales credited to the step that made the item   +made: intermediate crafts
+  CRAFTS  plan 416 (planner's average 377.8)   sim mean 374.3  sd 14.0  p10 356  p50 374  p90 392   plan is +11.2% of sim (its 100th percentile), the average  +0.9%
+  CASTS   every craft, intermediates and tools too: plan 420 (average 381.8)   sim mean 378.3  sd 14.0  p10 360  p50 378  p90 396
+  NET     plan cost 60.39g (steps 55.44g + recipes and tools 4.95g; planner's average 52.43g)   sim mean 38.83g  sd 5.02g  p10 33.00g  p50 38.11g  p90 45.59g   plan is +55.5% of sim, the average +35.0%
+  PROFIT  steps that sell for more than they cost bring in 13.39g a run, which the plan counts as nothing: with it the planner's average would be 39.04g,  +0.5% of sim
+  GROSS   shopping list 77.11g   sim mean 66.63g  sd 5.63g  p10 60.03g  p50 65.83g  p90 74.34g   list is +15.7% of sim; vendor sales mean 27.80g
+  LIST    short of something in 40.1% of runs (the route itself says it lasts 54%, z 1.10); when short, 1.42g more to buy on average
+          bought in full it leaves 11.05g unused on average (14.3% of the list)
+          Simple Wood                list    148  used   137.6  short in  12.8% of runs, by 6.3
+          Lesser Magic Essence       list    273  used   252.2  short in  12.8% of runs, by 12.7
+          Firebloom                  list     86  used    72.5  short in   9.6% of runs, by 8.6
+          Illusion Dust              list    129  used   108.8  short in   9.6% of runs, by 12.9
+          Leaded Vial                list     43  used    36.4  short in   8.9% of runs, by 4.2
+          Maple Seed                 list     86  used    72.8  short in   8.9% of runs, by 8.4
+  (0.7s)
+
+SUMMARY          plan x  avg* x   sim x   bias  avg*bias   casts |  plan cost  avg* cost    sim net    bias avg*bias     profit |  list cost  sim gross    bias | list short
+First Aid           361   346.6   346.5  +4.2%  +0.0%    346.5 |      0.63g      0.62g      0.62g  +1.3%  -0.0%      0.00g |     11.99g     11.52g  +4.1% |     44.0%
+Blacksmithing       551   473.3   501.4  +9.9%  -5.6%    506.4 |    214.46g    197.65g    198.72g  +7.9%  -0.5%      0.16g |    509.02g    444.95g +14.4% |     55.4%
+Leatherworking      385   358.5   359.5  +7.1%  -0.3%    359.8 |     75.13g     68.51g     62.48g +20.3%  +9.7%      5.99g |    257.95g    236.15g  +9.2% |     50.9%
+Alchemy             379   356.3   359.6  +5.4%  -0.9%    359.9 |     17.54g     16.13g     16.16g  +8.5%  -0.1%      0.01g |     22.64g     20.93g  +8.2% |     43.0%
+Cooking             379   357.6   357.8  +5.9%  -0.0%    357.8 |      3.48g      3.44g      3.41g  +2.0%  +0.9%      0.03g |      5.11g      5.02g  +1.6% |     47.8%
+Tailoring          1313  1150.8  1272.1  +3.2%  -9.5%   1282.2 |    411.08g    375.35g    350.23g +17.4%  +7.2%     30.26g |    558.27g    528.65g  +5.6% |     54.4%
+Engineering         597   396.9   502.9 +18.7% -21.1%    510.9 |     33.68g     27.16g     25.58g +31.7%  +6.2%      3.19g |     55.99g     49.19g +13.8% |    100.0%
+Enchanting          416   377.8   374.3 +11.2%  +0.9%    378.3 |     60.39g     52.43g     38.83g +55.5% +35.0%     13.39g |     77.11g     66.63g +15.7% |     40.1%
+TOTAL              4381  3817.7  4074.0  +7.5%  -6.3%   4101.7 |    816.39g    741.29g    696.02g +17.3%  +6.5%     53.02g |   1498.08g   1363.04g  +9.9% |
+plan x / plan cost: the route's own totals as shown (route.crafts, route.cost: luck included). avg*: the planner's own
+average (sum of step.attempts, and those times each step's cost a craft). bias = that over the simulated mean.
+profit: what steps that sell for more than they cost bring in a run; the plan counts those crafts as free, not as a gain.
+casts: every craft, with the intermediates and tools. list short: runs that needed more of some line than the list has.
