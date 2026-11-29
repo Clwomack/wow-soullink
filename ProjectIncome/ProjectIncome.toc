@@ -3,7 +3,7 @@
 ## Category: Professions
 ## Notes: Level any profession on WoW: Forever for the least gold: a guided route to your target skill, a shopping list, one-click crafting, every trainer on the map, and what your cooldowns earn.
 ## Author: Chandler
-## Version: 1.5.3
+## Version: 1.6.0
 ## SavedVariables: ProjectIncomeDB
 ## SavedVariablesPerCharacter: ProjectIncomeCharDB
 ## IconTexture: Interface\AddOns\ProjectIncome\Media\icon

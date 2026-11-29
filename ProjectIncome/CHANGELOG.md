@@ -1,5 +1,69 @@
 # Project Income
 
+## 1.6.0
+
+The route planner was taken apart, measured against 24 hours of real auction prices and a simulated player,
+and repaired. All eight professions from 1 to 300 on the same prices: 833g and 4,511 crafts as 1.5.3 planned
+it, 714g and 4,408 crafts now - and the list it gives you lasts as often as it says. Seven professions take
+fewer crafts for about the same gold (Blacksmithing 541 -> 485, Cooking 372 -> 313, Engineering 533 -> 466,
+Leatherworking 405 -> 360); Tailoring costs 111g less and makes more bolts for it.
+
+- **A balanced route.** A craft is now worth three silver of not having to make it, where it was one. With
+  the planner repaired, gold only rises and crafts only fall as that number goes up, so it is a plain trade:
+  from one silver to three, over all eight professions, about 250 fewer crafts for about 8 gold; past three,
+  each craft saved costs more and more. Which hour's prices you look at moves the exact point, so three is a
+  judgement, not a measurement. The price of switching recipe did not go up with it, so short cheap
+  stretches (Elixir of Minor Force at Alchemy 1) are still taken.
+- **A recipe's own price counts.** Of two recipes that do the same job the route took the one that costs
+  less a craft, without looking at what the recipe itself costs: Tailoring 265-300 made Wizardweave Turbans,
+  whose pattern was 160g at auction, rather than Runecloth Shoulders at about 1g. It weighs both now.
+  Tailoring 1-300 on the same prices: 421g -> 310g.
+- **Make first, for the number it says.** How many bolts or how much powder to make first could flip back
+  and forth while the route was planned (Engineering: 43, 15, 39, 15) and end on a step that could not give
+  the skill it claimed: "240-260 Dense Blasting Powder x15", twenty points from fifteen crafts. The step now
+  ends where its crafts get you, and the rest is planned from there.
+- **The shopping list no longer balloons.** That impossible step made the list's allowance for luck grow
+  until every step was padded with it: Engineering planned 597 crafts where about 400 are expected, and on
+  Bad luck a Leatherworking list could ask for 800 where 405 would do. The allowance has a ceiling now, and
+  a list that cannot be made to last says so instead of padding. Played craft by craft with the real odds,
+  2,000 runs a profession, the Average list runs short in 44-51% of runs (the promise is about half) and the
+  Bad list in 7-11% (the promise is one in ten). On 1.5.3 the Engineering list ran short every time.
+- **A make-first step stays until it is made.** "205-215 Bolt of Runecloth" used to leave the guide, the
+  Route and the list as soon as your skill passed 215, with hundreds of bolts still to make and their cloth
+  off the list. It stays, with what is left, until the count is done.
+- **After a reload the list still names what you bought.** A list planned again could ask for the bolts
+  themselves where it had told you to buy cloth, and count the cloth you held for nothing. It names the raw
+  materials, less the bolts you already have.
+- **Nothing changed, nothing moves.** Opening the profession window, looking at a recipe or a scan that
+  finds the same prices no longer plans the route again, so the route no longer drifts by a few silver
+  between two looks at it. Two recipes that tie exactly always come out the same way.
+- **Lock route survives /pi target.** Planning to another target and back used to wreck what a locked
+  route remembered (Tailoring: 200 skill points and 11 list lines changed). Now nothing changes.
+- **New prices from Auctionator or TSM reach the route** when you close the auction house; before, a route
+  planned earlier kept its old prices (a Tailoring list read 460g when it was 524g at the prices in use).
+- **Cooldown recipes do not make their product cheap.** Knowing Mooncloth priced Mooncloth at under a gold
+  (55g at auction) and the route could ask for 66 of them, one every four days.
+- **Planned in a fifth of the time.** All eight professions 1-300: 1.1 s -> 0.2 s. The guide also stopped
+  planning the route again and again at a step whose recipe you had not bought yet - about 80 times a minute
+  for as long as the window was open.
+- **Lighter on the game.** One craft redrew the window five times, now three, and no longer asks the game
+  about every recipe of the profession (441 questions -> 1). The Trainers and Income tabs are left alone
+  when your bags change. With everything closed the addon no longer counts your bags 30,000 times a minute
+  while you loot.
+- **A learned recipe is always noticed.** Learning one in the same moment as a bag change could go unseen,
+  and the route was not planned again until something else changed.
+- **Your other characters are yours.** Characters on another realm or the other faction no longer count as
+  holding materials you can send. /pi stock forget <name> takes a character off the record. Your own bank
+  counts from what was recorded last session, before you open it.
+- The "spent" tile no longer books a repair bill as route materials when the next thing you buy is thread.
+- The minimap tooltip says "working out the route..." until there is one, instead of "0 crafts and 0c to go".
+- README: /pi cheap and /pi fast are gone from the command list; /pi luck, /pi lock, /pi from and /pi stock
+  are in it.
+
+Nothing in this version could be tried in the game: it was checked by loading the whole addon under a
+stand-in client that fires every event, command, tab and button (tests/smoke.lua), 36 solver checks and 95
+regression tests built from this changelog. Please run through a profession once before trusting it.
+
 ## 1.5.3
 
 - **The route and the craft screen agree.** When the guide recommends a cheaper recipe for the stretch you are
