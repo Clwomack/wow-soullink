@@ -10,6 +10,29 @@ local jobs = {}     -- [prof] = { prof, co = coroutine, rank = the rank it was s
 
 local stale = {}      -- [prof] = the route we were showing before a re-plan started
 
+-- NOTHING CHANGED, NOTHING MOVES. Planning is asked for again by events that often change nothing the
+-- solver reads: a trainer window read that concerned another profession, the first look at a recipe's
+-- colours, a scan that found the same prices. Each cost a solve - and the solver, given its own route
+-- as memory, does not always hand that route back, so each could move the route and the list a little
+-- (Blacksmithing: seven different plans from seven solves of the same thing). "If I buy materials for
+-- it the list better not change." So what a route was planned from is written down as one string
+-- (Signature, below), and a re-plan that would start from the same string puts the route we had back
+-- instead (Unchanged). Left out of the string on purpose: your skill and what is in your bags, which
+-- never re-plan a route by themselves (BUYING NEVER CHANGES THE ROUTE, at the end of this file) and so
+-- must not turn a no-change event into a change either; and the route memory, which is that route.
+local signed = {}     -- [prof] = what the route in `cache` (or `stale`) was planned from
+local again = {}      -- [prof] = true: plan again whatever the string says (AdoptSwap, Prefer, unlock)
+local Signature       -- (prof, opts) -> string; defined below, once what it reads is
+
+local function Unchanged(prof, rank, sig)
+    local old = stale[prof]
+    if not old or again[prof] or signed[prof] ~= sig then return false end
+    if not (old.from == rank or (rank >= old.from and rank < old.to)) then return false end
+    cache[prof], stale[prof] = old, nil
+    SW.dbg("%s: nothing the route depends on has changed - kept as it was", SW.ProfName(prof))
+    return true
+end
+
 local function Cached(prof)
     return cache[prof]
 end
@@ -106,6 +129,7 @@ local function AdoptSwap(prof, s, rank, routeSpell)
     runs[#runs + 1] = { rank, to, s.spell }
     table.sort(runs, function(a, b) return a[1] < b[1] end)
     last.runs = runs
+    again[prof] = true      -- the memory is part of the question now: plan again (NOTHING CHANGED ...)
     SW.Debounce("adoptSwap", 0.5, function() Plan.Invalidate(prof) end)
 end
 
@@ -126,6 +150,7 @@ function Plan.SetLocked(prof, on)
             .. "/pi lock again to unlock.", SW.ProfName(prof))
     else
         SW.msg("%s route |cffffd100unlocked|r: planned again at today's prices.", SW.ProfName(prof))
+        again[prof] = true
         Plan.Invalidate(prof)
     end
     SW.Fire("PLAN_CHANGED", prof)
@@ -232,6 +257,7 @@ local function Drive()
                 if res then
                     Keep(prof, res)
                     stale[prof] = nil
+                    signed[prof], again[prof] = job.sig, nil
                     if job.t then SW.dbg("solved %s from %d in %.0f ms", SW.ProfName(prof), job.rank,
                         debugprofilestop() - job.t) end
                 end
@@ -248,9 +274,11 @@ end
 local function StartJob(prof, rank)
     if jobs[prof] then return end
     local opts = Plan.Options(prof, rank)
+    local sig = Signature(prof, opts)
+    if Unchanged(prof, rank, sig) then return end     -- the route we had is back in the cache
     opts.yield = coroutine.yield
     jobs[prof] = {
-        prof = prof, rank = rank,
+        prof = prof, rank = rank, sig = sig,
         t = debugprofilestop and debugprofilestop(),
         co = coroutine.create(function() return SW.Solver.Solve(prof, opts) end),
     }
@@ -373,6 +401,63 @@ local function ProfessionMats(prof)
     return set
 end
 
+-- What a route is planned from, as one string (NOTHING CHANGED, NOTHING MOVES, at the top): everything
+-- Plan.Options hands the solver and the solver reads for itself, read the way the solver reads it -
+-- the target, the trainer breaks (the ceiling), the settings, the lock, what is known, the colours and
+-- learn ranks of every recipe, and the vendor and market price of everything it may price (materials,
+-- recipe items, tools). Not the skill, the bags or the route memory: see there. A new input to the
+-- solver belongs in here, or a change of it will not plan again.
+local pricedIds = {}     -- [prof] = sorted ids
+function Signature(prof, opts)
+    local data = SW.Data.professions[prof]
+    if not data then return "" end
+    local ids = pricedIds[prof]
+    if not ids then
+        local seen = {}
+        ids = {}
+        local function want(id)
+            if id and id > 0 and not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+        end
+        for id in pairs(ProfessionMats(prof)) do want(id) end
+        for _, r in ipairs(data[2]) do want(r[11]) end              -- the item that teaches the recipe
+        for _, t in pairs(SW.Data.tools or {}) do
+            for _, id in ipairs(t[3]) do want(id) end
+        end
+        table.sort(ids)
+        pricedIds[prof] = ids
+    end
+    local s = SW.Settings()
+    local out = { tostring(opts.to), tostring(SW.From(prof)), tostring(SW.Ceiling(prof)), tostring(s.luck),
+                  tostring(s.useOwned ~= false), tostring(s.ownedFirst), tostring(opts.locked),
+                  tostring(opts.spec), tostring(opts.faction) }
+    local n = #out
+    local prefer = {}
+    for spell in pairs(opts.prefer or {}) do prefer[#prefer + 1] = spell end
+    table.sort(prefer)
+    n = n + 1
+    out[n] = table.concat(prefer, ",")
+    local known, colors, learn = opts.known or {}, opts.colors or {}, opts.learnRanks or {}
+    for _, r in ipairs(data[2]) do
+        local spell = r[1]
+        local c, l = colors[spell], learn[spell]
+        if known[spell] or c or l then
+            n = n + 1
+            out[n] = ("%d%s:%s:%s:%s"):format(spell, known[spell] and "k" or "", tostring(c and c.yellow),
+                tostring(c and c.grey), tostring(l))
+        end
+    end
+    local vendor, market = opts.vendorPrices or {}, opts.market
+    for _, id in ipairs(ids) do
+        local v = vendor[id]
+        local m = market and market(id)
+        if v or m then
+            n = n + 1
+            out[n] = ("%d=%s/%s"):format(id, tostring(v), tostring(m))
+        end
+    end
+    return table.concat(out, "|")
+end
+
 -- Materials in the bags or bank the route may use as already paid for: item -> how many you have. Any
 -- amount counts - the solver only discounts the units you have, so a small pile tips a close call and
 -- no more. Not something you'd regret burning: nothing worth more than HAVE_MAX_VALUE each, nothing rare.
@@ -456,6 +541,7 @@ function Plan.Route(prof)
     -- the background, a few milliseconds per frame, while the guide says it is working.
     if SW.Target(prof) - rank <= SYNC_SPAN then return Plan.RouteNow(prof) end
     StartJob(prof, rank)
+    if cache[prof] then return cache[prof] end      -- nothing had changed: no job, the route we had
     -- rather than blanking the page for the few frames the new plan takes
     local previous = Stale(prof)
     if previous and rank >= previous.from and (rank < previous.to or previous.to >= SW.Target(prof)) then
@@ -554,8 +640,14 @@ function Plan.RouteNow(prof)
     local rank = math.max(1, SW.PlanRank(prof))
     local r = Cached(prof)
     if r and (r.from == rank or (rank >= r.from and rank < r.to)) then return r end
-    r = SW.Solver.Solve(prof, Plan.Options(prof, rank))
-    if r then Keep(prof, r) end
+    local opts = Plan.Options(prof, rank)
+    local sig = Signature(prof, opts)
+    if Unchanged(prof, rank, sig) then return cache[prof] end
+    r = SW.Solver.Solve(prof, opts)
+    if r then
+        Keep(prof, r)
+        signed[prof], again[prof] = sig, nil
+    end
     return r
 end
 
@@ -567,6 +659,7 @@ function Plan.Prefer(prof, spell)
     wipe(cp.prefer)                      -- one choice per group, and groups can't overlap
     if spell then cp.prefer[spell] = true end
     adoptTried[prof] = nil               -- their choice is a new question for the solver (AdoptSwap)
+    again[prof] = true                   -- ...and is always planned for
     -- and it becomes the step being followed, until it goes grey or its target is reached
     if spell then
         local route = Cached(prof)

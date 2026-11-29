@@ -1078,9 +1078,9 @@ local function BuildTable(prof, opts, data, from, to, price, have)
                     make, byItem = make or {}, byItem or {}
                     -- per: crafts of the intermediate per craft (half a craft when it comes two at a time);
                     -- qty and mats: what one of those crafts makes and uses, for whole-craft counts
-                    -- learn: the ordinary estimate, as for a step of its own. Until 1.6 it was the lower
-                    -- guess (the escape hatch), so "45-55 Woolen Cape" made its bolts ten points before
-                    -- the planner's own estimate said a trainer teaches them.
+                    -- learn: the ordinary estimate, as for a step of its own. Through 1.5.3 it was the
+                    -- lower guess (the escape hatch), so "45-55 Woolen Cape" made its bolts ten points
+                    -- before the planner's own estimate said a trainer teaches them.
                     make[#make + 1] = { item = mats[i], spell = m.r[F_SPELL], per = mats[i + 1] / max(1, m.r[F_QTY]),
                                         qty = max(1, m.r[F_QTY]), mats = m.r[F_MATS], row = m.r, learnEst = m.learnEst,
                                         yellow = m.yellow, grey = m.grey, ups = m.ups, learn = m.learn }

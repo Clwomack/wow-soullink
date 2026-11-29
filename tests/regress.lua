@@ -196,6 +196,13 @@ do
     local src = fh:read("*a"):gsub("\r", "")
     fh:close()
     T.shipped = opt.baseline or (#src == SHIPPED_SOLVER.bytes and L.hash(src) == SHIPPED_SOLVER.hash)
+    -- What the solver under test says a craft's time is worth, in copper (its CRAFT_TIME: 100 in 1.5.3).
+    -- Read, never assumed: the tests whose arithmetic rests on it state their prices in it (regress_synth.lua).
+    T.CRAFT_TIME = tonumber(src:match("\nlocal CRAFT_TIME = (%d+)"))
+    if not T.CRAFT_TIME then
+        io.stderr:write("no `local CRAFT_TIME = <number>` in " .. H.ROOT .. "/Core/Solver.lua: the suite reads what a craft is worth from there\n")
+        os.exit(2)
+    end
     T.solverName = opt.baseline and "judged as the shipped 1.5.3 (--baseline)"
         or (T.shipped and "the shipped 1.5.3" or "not the shipped 1.5.3: its fixed findings must stay fixed")
 end
