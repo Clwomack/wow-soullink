@@ -36,7 +36,32 @@ local function Remember(prof, route)
             runs[#runs + 1] = { s.from, s.to, s.spell, s.make and 1 or 0, s.madeFor and 1 or nil }
         end
     end
-    SW.CharProf(prof).lastRoute = { runs = runs, made = made }
+    -- LOCKED, THE MEMORY IS ADDED TO, NOT REPLACED. Every plan used to overwrite it with the span just
+    -- planned, so a locked route looked at through a nearer target (/pi target) or from another skill
+    -- (/pi from, for an alt) lost everything outside that span: back on the whole route, the rest was
+    -- planned afresh - Tailoring changed the recipe on 173 skills and 21 list lines - and under a lock
+    -- nothing that was not remembered may be made first. So while locked, what is remembered outside the
+    -- span just planned stays (a run across its edge keeps the part outside), with what was made first.
+    local cp = SW.CharProf(prof)
+    local last = cp.lastRoute
+    if cp.locked and last and last.runs then
+        local lo, hi = route.from or 1, route.to or SW.Target(prof)
+        for _, run in ipairs(last.runs) do
+            if run[2] <= lo or run[1] >= hi then
+                runs[#runs + 1] = run
+            else
+                if run[1] < lo then runs[#runs + 1] = { run[1], lo, run[3], run[4], run[5] } end
+                if run[2] > hi then runs[#runs + 1] = { hi, run[2], run[3], run[4], run[5] } end
+            end
+        end
+        table.sort(runs, function(a, b) return a[1] < b[1] end)
+        local seen = {}
+        for _, item in ipairs(made) do seen[item] = true end
+        for _, item in ipairs(last.made or {}) do
+            if not seen[item] then seen[item] = true; made[#made + 1] = item end
+        end
+    end
+    cp.lastRoute = { runs = runs, made = made }
 end
 
 local function Keep(prof, route)
@@ -134,8 +159,21 @@ local COMBAT_MS = 2 -- ...and in a fight, where the frame matters more than the 
 local usual = 0     -- how long one stretch of solving (resume to yield) usually runs, in ms
 local SYNC_SPAN = 20 -- ranks still to go that are quick enough (about 8 ms) to work out on the spot
 
+-- How many you have, in the bags or with the bank. YOUR OWN BANK BEFORE YOU HAVE OPENED IT: until the
+-- bank has been seen this session the client answers "none there" (Stock.lua, bankKnown), so the list
+-- counted every other character's bank and not your own - 2,000 Runecloth in the bank read "0 owned" at
+-- the auction house. Until then last session's record of it stands in (SW.Stock.OwnBank): nothing can
+-- leave the bank without opening it.
 function Plan.Count(id, withBank)
-    return C_Item.GetItemCount(id, withBank) or 0
+    local n = C_Item.GetItemCount(id, withBank) or 0
+    if withBank then
+        local saved = SW.Stock and SW.Stock.OwnBank and SW.Stock.OwnBank(id)
+        if saved and saved > 0 then
+            local bags = C_Item.GetItemCount(id, false) or 0
+            n = bags + math.max(n - bags, saved)
+        end
+    end
+    return n
 end
 
 function Plan.Invalidate(prof)
@@ -473,7 +511,7 @@ function Plan.GoldReach(prof)
     local rank = math.max(1, SW.PlanRank(prof))
     local left, reach, total = purse, rank, 0
     for _, s in ipairs(route.steps) do
-        if rank < s.to then
+        if Plan.StepOpen(s, rank) then
             local crafts = rank > s.from and Plan.CraftsLeft(s, rank) or s.crafts
             local each, known = Plan.StepCost(s)
             if not known or each == nil then return nil end        -- a step we cannot price: no answer
@@ -481,7 +519,7 @@ function Plan.GoldReach(prof)
             total = total + cost
             if left >= cost then
                 left = left - cost
-                reach = s.to
+                reach = math.max(reach, s.to)     -- (a make-first step still open behind you ends below it)
             elseif cost > 0 and left > 0 then
                 -- part of the way: the skill the remaining gold would actually buy
                 local span = s.to - math.max(rank, s.from)
@@ -780,10 +818,40 @@ function Plan.ChanceText(p)
     return ("%d%%"):format(math.max(1, math.floor(p * 100 + 0.5)))
 end
 
--- Index of the step the rank falls in (#steps + 1 when past the route).
+-- A MAKE-FIRST STEP IS NOT DONE WHEN ITS SKILL IS. "205-215 Bolt of Runecloth x974" makes every bolt the
+-- rest of the route uses, and the skill is at 215 after sixteen of them. Everything here went by skill
+-- alone, so at 215 the card moved on to the belts, the Runecloth for the other 958 bolts left the
+-- shopping list (244g off "still to buy"), and no line anywhere said to make them. Such a step now
+-- stays open - on the card, the list, the Route and in the totals - until the steps that use its item
+-- have what they still need. It is the same count the solver's luck allows for (Solver SampleRuns:
+-- a make-first step takes what its own points take or what the route uses, whichever is more).
+--- Crafts a make-first step still owes the route once its own skill is behind you: what the steps that
+--- use its item need from here, as they stand now, less what you hold. 0 for any other step.
+function Plan.MadeShort(step, rank)
+    local mf = step.madeFor
+    if not mf or rank < step.to then return 0 end
+    local need = 0
+    for _, u in ipairs(mf.users or {}) do
+        if Plan.StepOpen(u, rank) then
+            local crafts = rank >= u.from and Plan.CraftsLeft(u, rank) or u.crafts
+            for _, m in ipairs(u.mats or {}) do
+                if m.id == step.item then need = need + SW.Solver.MatCount(u, m.id, m.per, crafts) end
+            end
+        end
+    end
+    return math.max(0, math.ceil((need - Plan.Count(step.item, true)) / (step.qty or 1) - 1e-6))
+end
+
+--- Is there still something to craft in this step at `rank`? Its skill is not reached, or it is a
+--- make-first step whose count is not made yet (Plan.MadeShort).
+function Plan.StepOpen(step, rank)
+    return rank < step.to or (step.madeFor ~= nil and Plan.MadeShort(step, rank) > 0)
+end
+
+-- Index of the first step with something left to craft at this rank (#steps + 1 when past the route).
 function Plan.StepIndex(route, rank)
     for i, s in ipairs(route.steps) do
-        if rank < s.to then return i end
+        if Plan.StepOpen(s, rank) then return i end
     end
     return #route.steps + 1
 end
@@ -796,6 +864,8 @@ function Plan.CraftsLeft(step, rank)
     -- the intermediates made up front: as many as the rest of the route uses, less those you have
     local short
     if step.madeFor then
+        -- its skill is behind you: what the steps that use them still need (Plan.MadeShort)
+        if rank >= step.to then return Plan.MadeShort(step, rank) end
         short = math.max(0, math.ceil((step.madeFor.need - Plan.Count(step.item, true)) / (step.qty or 1) - 1e-6))
         -- ...and when the step also makes more of them for skill (Solver MergeRuns), until its skill is
         -- reached as well: whichever takes more crafts from here
@@ -850,9 +920,12 @@ function Plan.Current(prof)
         learnable = rank >= needs and capOK
     end
 
+    -- A make-first step kept open behind your skill (Plan.MadeShort): nothing else makes its item, so
+    -- there are no alternatives to weigh and nothing to swap it for.
+    local forRoute = (step.madeFor and rank >= step.to) or nil
     local alts, swapped, meanwhile = nil, nil, nil
     do
-        alts = Plan.Orange(prof, rank, step.to)
+        alts = forRoute and {} or Plan.Orange(prof, rank, step.to)
         local active = Plan.Active(prof)
         if active and (rank >= (active.to or step.to) or not StillGood(prof, active.spell, rank)) then
             Plan.SetActive(prof, nil)                 -- finished, or it has gone grey
@@ -999,6 +1072,8 @@ function Plan.Current(prof)
         orange = alts, swapped = swapped, blockedBy = step.blockedBy, feeds = feeds,
         enough = enough, missingCost = missingCost, unpricedMats = unpricedMats,
         learnable = learnable, meanwhile = meanwhile,
+        -- true for a make-first step whose skill is behind you: `left` are for the route, not for skill
+        forRoute = forRoute,
         craftable = math.min(craftable or (tool and 1 or 0), left),
         known = craftSpell and SW.Prof.Knows(prof, craftSpell) or false,
         color = tool and tool.yellow and SW.Solver.Color(tool.yellow, tool.grey, rank)
@@ -1083,8 +1158,28 @@ function Plan.Shopping(prof)
     local owned = Plan.OwnedTools()
     local groups, byTier = {}, {}
     local questItemsAdded = {}   -- 
+    -- WHAT YOU MAKE YOURSELF IS LISTED AS WHAT IT IS MADE OF. Once a make-first step's skill is behind you
+    -- the solver cannot plan it again (a bolt gives no skill by then), so the next plan - any /reload -
+    -- priced the bolts as "made from their own materials" and the list read "Bolt of Runecloth x847":
+    -- 219g to buy at a price nobody sells them for, with the 4,300 Runecloth bought for them on no line
+    -- (and "To Auctionator" searched for bolts). Such a material is now listed as its maker's materials,
+    -- for as many crafts as are still to make after the ones you hold (handed out once, in route order).
+    -- And a step that makes its own intermediates no longer asks for the materials of the ones you
+    -- already hold - where making them gives no skill; while it does, the plan counted on those points.
+    local makers = route.makers or {}
+    local interLeft, pricer = {}, nil
+    local function price(id)
+        pricer = pricer or SW.Solver.NewPricer(prof, Plan.Options(prof, rank))
+        return pricer(id)
+    end
+    local function stillToMake(item, units)      -- of `units` of an intermediate, those you do not hold
+        if interLeft[item] == nil then interLeft[item] = Plan.Count(item, true) end
+        local held = math.min(interLeft[item], units)
+        interLeft[item] = interLeft[item] - held
+        return units - held
+    end
     for _, s in ipairs(route.steps) do
-        if rank < s.to then
+        if Plan.StepOpen(s, rank) then
             local tier
             for _, t in ipairs(SW.TIERS) do
                 if s.from < t.cap then tier = t break end
@@ -1117,9 +1212,55 @@ function Plan.Shopping(prof)
                     end
                 end
             end
+            -- the materials of `units` of an intermediate, in place of it (and of theirs, three deep:
+            -- cured hides); one the route has no maker for stays on the list as itself
+            local function addMade(item, units, unit, src, depth)
+                local maker = makers[item]
+                if not (maker and maker.row and depth <= 3) then return add(item, units, unit, src) end
+                local short = stillToMake(item, units)
+                if short <= 0 then return end
+                local n = math.ceil(short / math.max(1, maker.qty or 1) - 1e-6)
+                local mm = maker.row[10]
+                for i = 1, #mm, 2 do
+                    local u, usrc = price(mm[i])
+                    if usrc == "craft" then
+                        addMade(mm[i], mm[i + 1] * n, u, usrc, depth + 1)
+                    else
+                        add(mm[i], mm[i + 1] * n, u, usrc)
+                    end
+                end
+            end
+            -- a step that makes its own: crafts of each intermediate, less those held (see above)
+            local madeOf
+            if s.make and s.direct then
+                madeOf = {}
+                for k, m in ipairs(s.make) do
+                    local made = math.ceil(crafts * m.per - 1e-6)
+                    if made > 0 and m.yellow and m.grey
+                       and SW.Solver.Chance(m.yellow, m.grey, math.max(rank, s.from)) <= 0 then
+                        local qty = math.max(1, m.qty or 1)
+                        made = math.ceil(stillToMake(m.item, made * qty) / qty - 1e-6)
+                    end
+                    madeOf[k] = made
+                end
+            end
             for _, m in ipairs(s.mats) do
                 -- made earlier in the route (its own step buys their materials): nothing to buy here
-                if m.priceSource ~= "made" then
+                if m.priceSource == "made" then
+                    -- nothing
+                elseif m.priceSource == "craft" then
+                    addMade(m.id, SW.Solver.MatCount(s, m.id, m.per, crafts), m.full or m.unit, m.priceSource, 1)
+                elseif madeOf then
+                    -- Solver.MatCount's sum, with the crafts of each intermediate as counted above
+                    local n = (s.direct[m.id] or 0) * crafts
+                    for k, mk in ipairs(s.make) do
+                        local mm = mk.mats or {}
+                        for j = 1, #mm, 2 do
+                            if mm[j] == m.id then n = n + madeOf[k] * mm[j + 1] end
+                        end
+                    end
+                    if n > 0 then add(m.id, n, m.full or m.unit, m.priceSource) end
+                else
                     add(m.id, SW.Solver.MatCount(s, m.id, m.per, crafts), m.full or m.unit, m.priceSource)
                 end
             end
@@ -1298,7 +1439,7 @@ function Plan.Remaining(prof)
     local cur = Plan.Current(prof)
     local shown = cur and not cur.done and cur.step or nil
     for i, s in ipairs(route.steps) do
-        if rank < s.to then
+        if Plan.StepOpen(s, rank) then
             if shown and i == cur.idx then s = shown end
             local n = rank >= s.from and Plan.CraftsLeft(s, rank) or s.crafts
             crafts = crafts + n
@@ -1381,7 +1522,10 @@ end
 -- A tool arriving in (or leaving) the bags changes which recipes are possible.
 -- Picking things up shouldn't re-plan constantly: only when the set of tools, or of materials we have
 -- enough of, actually changes - and then at most once every few seconds.
-SW.On("BAG_UPDATE_DELAYED", function()
+-- The bank is part of what you have: opening it (the client learns what is in it) and moving things in
+-- or out of it count like a bag change. They used to leave the owned tools and materials as they were
+-- until something in the bags moved.
+local function BagsChanged()
     SW.Coalesce("bagsChanged", 3, function()
         -- what is in the bags decides which guaranteed recipe is cheapest to finish: let that list go
         -- stale on a timer, never mid-craft
@@ -1398,5 +1542,8 @@ SW.On("BAG_UPDATE_DELAYED", function()
         -- its own redraws now, so the second timer that used to stand here is gone.
         if SW.RefreshWindow then SW.RefreshWindow("settled") end
     end)
-end)
+end
+SW.On("BAG_UPDATE_DELAYED", BagsChanged)
+SW.On("BANKFRAME_OPENED", BagsChanged)
+SW.On("PLAYERBANKSLOTS_CHANGED", BagsChanged)
 -- Prices seen at a vendor are kept for the next plan; closing the vendor no longer re-plans (as above).

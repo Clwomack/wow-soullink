@@ -85,6 +85,29 @@ function P.Gathering()
     return list
 end
 
+-- A RECIPE LEARNED IS NEWS, WHOEVER NOTICES IT FIRST. P.Knows (below) writes a recipe into `known` the
+-- moment the client says it is learned, so the next question is a table lookup. The scans then found
+-- nothing "added": train a recipe, let anything redraw the guide in the second before the scan (the
+-- trainer window does, so does a recipe item leaving the bags), and RECIPES_CHANGED never fired - the
+-- route still told you to go and learn what you had just learned. So whoever writes a recipe down first
+-- says so. Not on the spot: P.Knows is asked in the middle of redraws and of the route being worked
+-- out, and an event there would re-plan under their feet.
+local announce = {}     -- [profession] = true: a recipe was written down, RECIPES_CHANGED still to fire
+local function Announce()
+    for id in pairs(announce) do
+        announce[id] = nil
+        SW.Fire("RECIPES_CHANGED", id)
+    end
+end
+local function NoteKnown(id, spell)
+    local p = SW.CharProf(id)
+    p.known = p.known or {}
+    if p.known[spell] then return end
+    p.known[spell] = true
+    announce[id] = true
+    SW.Coalesce("knownNews", 0.5, Announce)
+end
+
 -- Learned recipes without opening the profession window: IsPlayerSpell knows recipe spells in Forever
 -- (verified in game), so the route and shopping list are right even before the window has been opened.
 -- It only ever adds: the window scan (below) stays the full truth while the window is open.
@@ -159,6 +182,20 @@ local MAX_RETRIES = 12
 -- 0.5 s made every profession swap feel slow even when the data was there immediately.
 local WAITS = { 0.05, 0.1, 0.15, 0.25, 0.4 }
 local function WaitFor(n) return WAITS[n] or 0.5 end
+-- ONE QUESTION PER RECIPE, NOT ONE PER CRAFT. The client sends TRADE_SKILL_LIST_UPDATE after every craft,
+-- and a second later the scan below asked it about every recipe in the data again - 437 questions for
+-- Blacksmithing, 512 for Leatherworking, each answered with a new table - to rebuild a list a craft
+-- cannot change. The recipes are now asked for when the window opens, when it shows another profession,
+-- when the client says a recipe was learned, and otherwise at most every RESCAN_AFTER seconds (a
+-- safety net: nothing here can prove the client announces every way a recipe is learned). In between
+-- a rescan reads the skill only.
+local recipesDirty = true    -- the recipes may have changed since the last full scan
+local scannedFor, scannedAt = nil, 0     -- the profession of the last full scan, and when (GetTime)
+local RESCAN_AFTER = 30
+-- What the open window said about a recipe, kept until it can have changed (the same events) and never
+-- longer than KNOWS_FOR seconds: one redraw asked the client about the same recipes 85 times.
+local openKnows, openKnowsAt = {}, 0
+local KNOWS_FOR = 2
 
 local function ReadOpen()
     if not ViewingOwnProfession() then return nil end
@@ -214,17 +251,25 @@ ScanOpen = function()
     p.rank, p.max = level or p.rank, maxLevel or p.max
 
     -- Ask the client about every recipe in the data; the window's filters can't hide any this way.
-    local known, changed = {}, false
-    local data = SW.Data.professions[id]
-    if data then
-        for _, r in ipairs(data[2]) do
-            local ri = C_TradeSkillUI.GetRecipeInfo(r[1])
-            if ri and ri.learned then known[r[1]] = true end
+    -- Only when they can have changed (ONE QUESTION PER RECIPE, above).
+    local changed = false
+    local now = GetTime()
+    if recipesDirty or scannedFor ~= id or now - scannedAt > RESCAN_AFTER then
+        local known = {}
+        local data = SW.Data.professions[id]
+        if data then
+            for _, r in ipairs(data[2]) do
+                local ri = C_TradeSkillUI.GetRecipeInfo(r[1])
+                if ri and ri.learned then known[r[1]] = true end
+            end
         end
+        p.known = p.known or {}
+        for spell in pairs(known) do if not p.known[spell] then changed = true end end
+        for spell in pairs(p.known) do if not known[spell] then changed = true end end
+        p.known = known
+        recipesDirty, scannedFor, scannedAt = false, id, now
+        wipe(openKnows)
     end
-    for spell in pairs(known) do if not p.known[spell] then changed = true end end
-    for spell in pairs(p.known) do if not known[spell] then changed = true end end
-    p.known = known
     SW.dbg("scanned %s: rank %d/%d", SW.ProfName(id), p.rank, p.max)
     if changed then SW.Fire("RECIPES_CHANGED", id) end
     if rankChanged then SW.Fire("RANKS_CHANGED", id) end
@@ -247,13 +292,25 @@ end
 -- something they already own - which is exactly what happened with a Mining window in front.
 function P.Knows(id, spell)
     if P.IsOpen(id) then
-        local ri = C_TradeSkillUI.GetRecipeInfo(spell)
-        if ri ~= nil then return ri.learned or false end
+        local now = GetTime()
+        if now - openKnowsAt > KNOWS_FOR then
+            wipe(openKnows)
+            openKnowsAt = now
+        end
+        local learned = openKnows[spell]
+        if learned == nil then
+            local ri = C_TradeSkillUI.GetRecipeInfo(spell)
+            if ri ~= nil then
+                learned = ri.learned or false
+                openKnows[spell] = learned
+                -- learned with the window open and not written down yet: that is news (NoteKnown)
+                if learned then NoteKnown(id, spell) end
+            end
+        end
+        if learned ~= nil then return learned end
     end
     if IsPlayerSpell and IsPlayerSpell(spell) then
-        local p = SW.CharProf(id)
-        p.known = p.known or {}
-        p.known[spell] = true            -- remember it, so the next question is a table lookup
+        NoteKnown(id, spell)             -- remember it, so the next question is a table lookup
         return true
     end
     return SW.CharProf(id).known[spell] or false
@@ -262,6 +319,8 @@ end
 SW.On("TRADE_SKILL_SHOW", function()
     windowOpen, pendingOpen, retries = true, true, 0
     open = nil                                   -- a new window: what we knew is about the old one
+    recipesDirty = true
+    wipe(openKnows)
     SW.Debounce("scanTrade", 0.05, ScanOpen)     -- the guide should follow the window, not trail it
 end)
 SW.On("TRADE_SKILL_LIST_UPDATE", function()
@@ -272,7 +331,9 @@ SW.On("TRADE_SKILL_LIST_UPDATE", function()
     if open and (not now or now.id ~= open.id) then
         open = nil
         pendingOpen, retries = true, 0            -- a different profession: the guide has to catch up
+        recipesDirty = true
     end
+    wipe(openKnows)                               -- the list changed: ask the window again
     -- THE SLOW PROFESSION SWITCH. Debounce CANCELS the pending timer and starts a new one, so a flat
     -- one second here threw away the 0.05 s retry that TRADE_SKILL_SHOW had just scheduled - and this
     -- event fires again and again while the list fills, each time pushing the scan another second
@@ -281,10 +342,14 @@ SW.On("TRADE_SKILL_LIST_UPDATE", function()
     SW.Debounce("scanTrade", pendingOpen and 0.05 or 1, ScanOpen)
 end)
 SW.On("NEW_RECIPE_LEARNED", function()
+    recipesDirty = true
+    wipe(openKnows)
     if windowOpen then SW.Debounce("scanTrade", 1, ScanOpen) else SW.Debounce("scanKnown", 1, P.ScanKnownSpells) end
 end)
 SW.On("TRADE_SKILL_CLOSE", function()
     windowOpen, pendingOpen, open = false, false, nil
+    recipesDirty, scannedFor = true, nil
+    wipe(openKnows)
     SW.Debounce("scanTrade", 0, function() end)   -- drop a scan still waiting for the closed window
     SW.Fire("PROFESSION_CLOSED")
     SW.Debounce("scanRanks", 0.5, P.ScanRanks)

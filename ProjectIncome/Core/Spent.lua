@@ -39,7 +39,13 @@ local function Tracked()
             local function add(id)
                 if id and (not out[id] or prof == shown) then out[id] = prof end
             end
-            for _, m in ipairs(s.mats or {}) do add(m.id) end
+            for _, m in ipairs(s.mats or {}) do
+                add(m.id)
+                -- one that is cheapest made is on the list as what it is made of (Plan.Shopping)
+                local maker = m.priceSource == "craft" and route.makers and route.makers[m.id]
+                local mm = maker and maker.row and maker.row[10]
+                for i = 1, mm and #mm or 0, 2 do add(mm[i]) end
+            end
             for _, t in ipairs(s.prereqs or {}) do
                 add(t.item)
                 for _, m in ipairs(t.mats or {}) do add(m.id) end
@@ -135,6 +141,10 @@ SW.On("PLAYER_MONEY", function()
     local before = lastMoney
     lastMoney = now
     if not before or now >= before or not ShopOpen() then return end
+    -- What was paid earlier and matched nothing has had its WINDOW: it is not part of this payment. It
+    -- used to wait here - a repair stayed "unmatched" for as long as the merchant was open, and the first
+    -- route material bought afterwards was booked with the repair on top (5g for one Coarse Thread).
+    if GetTime() - paid.at > WINDOW then paid.amount = 0 end
     paid.amount = paid.amount + (before - now)
     paid.at = GetTime()
     LookInBags()

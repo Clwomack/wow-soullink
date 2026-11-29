@@ -642,9 +642,13 @@ end
 --     expected gold, before luck. (Crafts must not rise either.) Over all eight, and each alone.
 do
     local CTS = { 0, 50, 100, 200, 300, 500, 1000 }
+    -- the value in the file is read, not assumed: the sweep patches whatever it finds there
+    local fh = assert(io.open(H.ROOT .. "/Core/Solver.lua", "rb"))
+    local has = assert(tonumber(fh:read("*a"):match("local CRAFT_TIME = (%d+)")), "no `local CRAFT_TIME = <number>` in Core/Solver.lua")
+    fh:close()
     local once, full, crafts, per = {}, {}, {}, {}
     for i, ct in ipairs(CTS) do
-        local SW = H.newSW(settings, { ["Core/Solver.lua"] = { { "local CRAFT_TIME = 100", "local CRAFT_TIME = " .. ct } } })
+        local SW = H.newSW(settings, ct ~= has and { ["Core/Solver.lua"] = { { "local CRAFT_TIME = " .. has, "local CRAFT_TIME = " .. ct } } } or nil)
         once[i], full[i], crafts[i], per[i] = 0, 0, 0, {}
         for _, prof in ipairs(PROFS) do
             local a = SW.Solver.SolveOnce(prof, H.opts(latest, 1, 300))

@@ -78,6 +78,11 @@ local LEARN_GAP_FALLBACK = 30    -- the escape hatch: only where the safe estima
                                  -- and always flagged to the player as an estimate
 local YIELD_EVERY = 20        -- ranks between breaks when solving in the background
 local SWITCH_PENALTY = 3         -- switching recipe costs as much as ~3 skill points (fewer, longer steps)
+-- ...of the cheapest recipe there, with a craft's time at SWITCH_TIME: the silver CRAFT_TIME was when
+-- this was set. It is its own number so that what a craft is worth can change without changing what a
+-- switch costs: priced at CRAFT_TIME, three silver a craft tripled the price of every switch too, and
+-- Alchemy 1-75 stayed on Elixir of Minor Defense rather than start on Minor Force and switch.
+local SWITCH_TIME = 100
 -- What a recipe you have not learned has to beat a recipe you have BY, before we send you to a
 -- trainer. Charging nothing for the trip let nine crafts of something unlearned beat ten crafts of
 -- something in the spellbook - and the player had not even met that trainer. A margin, not a ban: a
@@ -532,6 +537,11 @@ local function planWeight(cost, crafts)
     return cost and cost + CRAFT_TIME * (crafts or 1) or nil
 end
 
+--- The same with a craft's time at SWITCH_TIME: what the price of a switch is worked out from.
+local function switchWeight(cost, crafts)
+    return cost and cost + SWITCH_TIME * (crafts or 1) or nil
+end
+
 ---------------------------------------------------------------------------- how heavy the materials are
 
 -- What a recipe's materials weigh, with no prices involved at all: the vendor sell value of the raw
@@ -919,7 +929,7 @@ local function BuildTable(prof, opts, data, from, to, price, have)
             local markup = unlearned and (learnIsGuess and GUESSED_MARKUP or UNLEARNED_MARKUP) or 0
             local staticWeight, kinds = Solver.StaticWeight(r)
             local c = { r = r, cost = cost, vendorOnly = vendorOnly, weight = planWeight(cost, 1 + made),
-                        haveMats = haveAll,
+                        switchWeight = switchWeight(cost, 1 + made), haveMats = haveAll,
                         unpriced = unpriced, staticWeight = staticWeight, kinds = kinds,
                         learn = learn, learnFB = learnFB, first = learn < learnFB and learn or learnFB,
                         markup = markup, learnEst = learnIsGuess or nil,
@@ -1068,9 +1078,12 @@ local function BuildTable(prof, opts, data, from, to, price, have)
                     make, byItem = make or {}, byItem or {}
                     -- per: crafts of the intermediate per craft (half a craft when it comes two at a time);
                     -- qty and mats: what one of those crafts makes and uses, for whole-craft counts
+                    -- learn: the ordinary estimate, as for a step of its own. Until 1.6 it was the lower
+                    -- guess (the escape hatch), so "45-55 Woolen Cape" made its bolts ten points before
+                    -- the planner's own estimate said a trainer teaches them.
                     make[#make + 1] = { item = mats[i], spell = m.r[F_SPELL], per = mats[i + 1] / max(1, m.r[F_QTY]),
                                         qty = max(1, m.r[F_QTY]), mats = m.r[F_MATS], row = m.r, learnEst = m.learnEst,
-                                        yellow = m.yellow, grey = m.grey, ups = m.ups, learn = m.first }
+                                        yellow = m.yellow, grey = m.grey, ups = m.ups, learn = m.learn }
                     byItem[mats[i]] = m.r
                 else
                     direct[mats[i]] = (direct[mats[i]] or 0) + mats[i + 1]
@@ -1090,6 +1103,7 @@ local function BuildTable(prof, opts, data, from, to, price, have)
                     c2.r, c2.make, c2.direct, c2.alts, c2.chosenByPlayer = r2, make, direct, nil, nil
                     c2.cost, c2.vendorOnly, c2.haveMats, c2.unpriced = cost, vendorOnly, haveAll, unpriced
                     c2.weight = planWeight(cost, n + made)   -- the intermediates' crafts take time too
+                    c2.switchWeight = switchWeight(cost, n + made)
                     c2.makeCrafts = n                  -- crafts per craft of the recipe itself
                     extra[#extra + 1] = c2
                 end
@@ -1146,7 +1160,9 @@ local function BuildTable(prof, opts, data, from, to, price, have)
         return true
     end
 
-    -- per-attempt cost of recipe c at rank `rank`, or nil when it can't give a skill-up there
+    -- per-attempt cost of recipe c at rank `rank`, or nil when it can't give a skill-up there; and the
+    -- same with a craft's time at SWITCH_TIME, which is what a switch is priced by (the fewest-crafts
+    -- stretch has no second figure: there a switch is priced by the first)
     -- NEVER STABLE AT A LOSS. A recipe that needs no more of any material than the remembered one, and
     -- gives a point at least as surely, is never held back by STABLE: Elixir of Minor Force (Silverleaf,
     -- vial) against the remembered Minor Defense (Silverleaf, Peacebloom, vial) at Alchemy 1 - keeping the
@@ -1212,7 +1228,8 @@ local function BuildTable(prof, opts, data, from, to, price, have)
         -- STABLE: a recipe other than the one the last route had here must beat it by STICKY
         local was = previous and previous[rank]
         local sticky = (was and was ~= r[F_SPELL] and not Dominates(c, was, rank)) and (1 + STICKY) or 1
-        return weight * (1 + (c.markup or 0)) * sticky * floorPenalty / p
+        return weight * (1 + (c.markup or 0)) * sticky * floorPenalty / p,
+               (c.switchWeight or weight) * (1 + (c.markup or 0)) * sticky * floorPenalty / p
     end
 
     -- LOCKED (opts.locked, the Route's "Lock route"): wherever the remembered route's recipe still gives
@@ -1296,7 +1313,8 @@ local function BuildTable(prof, opts, data, from, to, price, have)
                 for ci = 1, last do
                     local c = cands[ci]
                     -- (most of the list is grey by the upper ranks: passed over here, not asked)
-                    local sc = rank < c.grey and stepCost(c, rank, fallback)
+                    local sc, forSwitch
+                    if rank < c.grey then sc, forSwitch = stepCost(c, rank, fallback) end
                     if sc then
                         local cap = nextBreak[rank]
                         local nxt = min(rank + c.ups, cap or to, to)
@@ -1314,7 +1332,9 @@ local function BuildTable(prof, opts, data, from, to, price, have)
                         -- starting on a recipe you have to buy costs the recipe, once
                         local entry = v + ((not fast and c.once) or 0)
                         if entry < b then b = entry end
-                        if sc < bs then bs = sc end
+                        -- (the cheapest step here as a switch counts it: see SWITCH_TIME)
+                        forSwitch = forSwitch or sc
+                        if forSwitch < bs then bs = forSwitch end
                     end
                 end
                 if b < huge then usedFallback = fallback break end

@@ -1302,10 +1302,16 @@ local function RefreshNow(f)
                 local spNow = SW.Special and SW.Special.For(s.spell)   -- 
                 c.title:SetText(spNow and ("Go to |cffffd100%s|r"):format(spNow.who)
                     or ("Go to %s %s trainer"):format(SW.ProfName(prof):match("^[AEIOUaeiou]") and "an" or "a", SW.ProfName(prof)))
+                if cur.forRoute then      -- a make-first step still open behind your skill (Plan.MadeShort)
+                    c.sub:SetText(("|cff8a8a8aThe next steps use|r |cffffd100%s|r|cff8a8a8a, which you "
+                        .. "haven't learned:|r |cffffffff%d|r |cff8a8a8astill to make.|r")
+                        :format(U.RecipeName(s.spell), cur.left))
+                else
                 c.sub:SetText(("|cff8a8a8aThe next step is|r |cffffd100%s|r|cff8a8a8a, which you "
                     .. "haven't learned. About|r |cffffffff%d|r |cff8a8a8aof them would take you from "
                     .. "skill|r |cffffffff%d|r |cff8a8a8ato|r |cffffffff%d|r|cff8a8a8a.|r")
                     :format(U.RecipeName(s.spell), cur.left, cur.rank, s.to))
+                end
             else
                 c.icon:Set(s.item, s.spell, StepTooltip(s))
                 c.icon:Show()
@@ -1324,9 +1330,16 @@ local function RefreshNow(f)
                 end
                 c.title:SetText(U.Colored(cur.color, U.RecipeName(s.spell))
                     .. (s.qty > 1 and (" |cff8a8a8ax" .. s.qty .. "|r") or "") .. yours)
+                if cur.forRoute then
+                    -- a make-first step whose skill is behind you (Plan.MadeShort): these are for the
+                    -- steps after it, and "takes you from 215 to 215" would be nonsense
+                    c.sub:SetText(("|cffffffff%d|r |cff8a8a8astill to make: the next steps use them. "
+                        .. "They give no skill now.|r"):format(cur.left))
+                else
                 c.sub:SetText(("|cff8a8a8aAbout|r |cffffffff%d|r |cff8a8a8aof these takes you from skill|r "
                     .. "|cffffffff%d|r |cff8a8a8ato|r |cffffffff%d|r"):format(cur.left, cur.rank, s.to)
                     .. ChanceNote(s, cur.rank, " |cff8a8a8a·|r |cffffffff%s|r |cff8a8a8aa craft now|r"))
+                end
             end
         end
         y = headerY()
@@ -2519,11 +2532,12 @@ local function RefreshRoute(f)
             y = y - FitRow(r, rowW, ROW) - 1
         end
         local s = row.step
-        if s and s.to > rank and drawnSteps >= SHOW_STEPS then
+        -- (StepOpen, not "its skill is ahead": a make-first step stays until its count is made)
+        if s and Plan.StepOpen(s, rank) and drawnSteps >= SHOW_STEPS then
             skippedSteps = skippedSteps + 1
             s = nil
         end
-        if s and s.to > rank then
+        if s and Plan.StepOpen(s, rank) then
             drawnSteps = drawnSteps + 1
             -- a new tier closes the last one's total first, so a recipe bought for this step counts here
             local tier = TierOf(s.from)
@@ -2563,7 +2577,7 @@ local function RefreshRoute(f)
             end
             n = n + 1
             local r = RouteRow(f, n)
-            local current = rank >= s.from and rank < s.to
+            local current = rank >= s.from       -- (it is drawn, so it is open: Plan.StepOpen above)
             -- the step you are on stands out: it is where a click in the route usually goes
             r.bg:SetShown(current)
             if current then r.bg:SetColorTexture(1, 0.82, 0.3, 0.14) end
@@ -3018,15 +3032,15 @@ local function RefreshArcanite(f)
                     questsShown[spq.key] = true
                     n, y = QuestRows(f, n, y, spq)
                 end
-                if s.to > rank then
-                    local current = rank >= s.from and rank < s.to
+                if Plan.StepOpen(s, rank) then
+                    local current = rank >= s.from
                     local crafts = current and Plan.CraftsLeft(s, rank) or s.crafts
                     local each, known = Plan.StepCost(s)
                     n = n + 1
                     local r = RouteRow(f, n)
                     r.bg:SetShown(current)
                     r.icon:SetTexture(U.RecipeIcon(s.item, s.spell))
-                    r.range:SetText(("%d-%d"):format(math.max(s.from, rank), s.to))
+                    r.range:SetText(("%d-%d"):format(rank < s.to and math.max(s.from, rank) or s.from, s.to))
                     local learned = SW.Prof.Knows(ALCHEMY, s.spell)
                     r.text:SetText((learned and "" or UniquePrefix(s.spell, learned) or "|cffff8040*|r ")
                         .. U.RecipeName(s.spell) .. " "
@@ -3782,7 +3796,8 @@ local function RefreshMini()
         else
             m.icon:Set(s.item, s.spell, StepTooltip(s))
             m.title:SetText(U.Colored(cur.color, U.RecipeName(s.spell)))
-            m.sub:SetText(("%d to go  |cff8a8a8a%d > %d|r%s%s"):format(cur.left, cur.rank, s.to,
+            m.sub:SetText(cur.forRoute and ("%d to go  |cff8a8a8afor the next steps|r"):format(cur.left)
+                or ("%d to go  |cff8a8a8a%d > %d|r%s%s"):format(cur.left, cur.rank, s.to,
                 ChanceNote(s, cur.rank, "  |cffffffff%s|r"), cur.known and "" or "  |cffff8040not learned|r"))
         end
         -- materials under the (wrapping) title, the enchant target at the right; rows of icons as needed
