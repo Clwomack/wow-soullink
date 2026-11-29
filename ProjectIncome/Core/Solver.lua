@@ -112,11 +112,23 @@ local GUESSED_MARKUP = 0.40      -- ...and we are only GUESSING you can learn it
 -- vendor sells cloth, that only steered the route off cloth-heavy crafts that sell well, and cost 4.4g.
 -- CRAFT_TIME, measured over all eight professions as far as each could be priced (Alliance prices,
 -- 2026-11-28), against 1.4's default route (88.96g, 2808 crafts):
---     0     79.76g  2962 crafts        100   80.43g  2566 crafts  <- here
+--     0     79.76g  2962 crafts        100   80.43g  2566 crafts
 --     50    79.14g  2676 crafts        200   85.61g  2515 crafts
--- A silver a craft is where it stops being cheap: it takes 240 crafts off for no more gold than the
--- cheapest plan at all, and doubling it buys 51 crafts more for 5 gold.
-local CRAFT_TIME = 100
+-- That table is why it was a silver until 1.6: doubling it seemed to buy 51 crafts for 5 gold. But
+-- those numbers came out of a planner that padded and double-counted after its search (1.6 in the
+-- CHANGELOG), which is also why 50 looked cheaper than 0. Measured again on the repaired solver:
+-- every profession from 1 to 300, the prices of 2026-11-29, the game's own options, before luck:
+--     0     626.97g  7847 crafts       250   640.93g  4039 crafts
+--     50    631.88g  4487 crafts       300   642.47g  3993 crafts  <- here
+--     100   633.54g  4232 crafts       400   648.47g  3944 crafts
+--     200   635.65g  4147 crafts       1000  687.45g  3528 crafts
+-- (crafts count the bolts and bars made on the way: tests/solver_table.lua prints it). Gold now only
+-- rises and crafts only fall, so the question is what a craft is worth. From 100 to 300 a craft
+-- saved costs two to five silver - 239 crafts for 9 gold over the eight professions. Past 300 it is
+-- six to twelve: the next 49 crafts cost 6 gold. Three silver is the last step before the price of
+-- a craft doubles, and that is what BALANCED means here: the cheapest steps, until a craft saved
+-- would cost more than that.
+local CRAFT_TIME = 300
 -- STABLE. Two recipes within a few percent of each other trade places every time the auction house
 -- moves, and a route that reads differently each hour is not one a player can follow. So the route
 -- remembers what it last showed (opts.previous: rank -> spell; opts.previousMade: item -> true, its
