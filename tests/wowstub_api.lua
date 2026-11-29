@@ -479,6 +479,7 @@ function Client:installApi()
         error("AddOn tried to call the protected function 'C_TradeSkillUI.GetBaseProfessionInfo()'", 2)
     end)
     trade("GetRecipeInfo", recipeInfo)
+    C.recipeInfo = recipeInfo
     trade("GetAllRecipeIDs", function()
         local out = {}
         for _, r in ipairs(state.trade and C.recipes[state.trade] or {}) do out[#out + 1] = r[1] end
@@ -608,10 +609,12 @@ function Client:installApi()
     fn("StaticPopup_Show", function(which, text1, text2, data)
         local info = G.StaticPopupDialogs[which]
         if not info then return nil end
-        local dialog = G.CreateFrame("Frame", nil, G.UIParent)
+        local dialog = C.widgets.CreateFrame("Frame", nil, G.UIParent)
         dialog.which, dialog.data, dialog.text1, dialog.text2 = which, data, text1, text2
-        dialog.text = dialog:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-        dialog.text:SetText((info.text or ""):format(text1, text2))
+        C:quiet(function()
+            dialog.text = dialog:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+            dialog.text:SetText((info.text or ""):format(text1, text2))
+        end)
         C.popups[#C.popups + 1] = dialog
         if info.OnShow then C:safecall("StaticPopup OnShow", info.OnShow, dialog, data) end
         return dialog
@@ -669,7 +672,7 @@ function Client:installApi()
             return true
         end,
     })
-    local panel = G.CreateFrame("Frame", "SettingsPanel", G.UIParent)
+    local panel = C.widgets.CreateFrame("Frame", "SettingsPanel", G.UIParent)
     panel:SetSize(920, 724)
     panel:SetPoint("CENTER")
     panel:Hide()
@@ -730,7 +733,10 @@ function Client:installApi()
         CreateButton = function(text, onClick) return { kind = "button", text = text, onClick = onClick } end,
     })
     const("ScrollUtil", {
+        -- Blizzard's list calls these each time it (re)fills a row: callback(owner, row, node). The fake
+        -- recipe list below does the same (C:fillRecipeList).
         AddInitializedFrameCallback = function(box, callback, owner)
+            api["ScrollUtil.AddInitializedFrameCallback"] = (api["ScrollUtil.AddInitializedFrameCallback"] or 0) + 1
             C.scrollCallbacks = C.scrollCallbacks or {}
             table.insert(C.scrollCallbacks, { box = box, callback = callback, owner = owner })
         end,
@@ -795,15 +801,16 @@ end
 -- ---------------------------------------------------------------------------
 -- Blizzard_Professions is loaded on demand, so ProfessionsFrame does not exist before the first profession
 -- window. Only what the addon touches is here: professionInfo, the side tabs and RefreshRightTabs, and a
--- CraftingPage with a recipe list, a schematic form and the Create-All box.
+-- CraftingPage with a recipe list (rows with a Label and a Count, as UI/RecipeMarks.lua reads them), a
+-- schematic form and the Create-All box. None of it counts as the addon's work (C:quiet).
 local function buildProfessionsFrame(C)
     local G = C.G
-    local f = G.CreateFrame("Frame", "ProfessionsFrame", G.UIParent)
+    local f = C.widgets.CreateFrame("Frame", "ProfessionsFrame", G.UIParent)
     f:SetSize(942, 658)
     f:SetPoint("TOPLEFT", G.UIParent, "TOPLEFT", 16, -116)
     f:Hide()
-    f.TitleContainer = G.CreateFrame("Frame", nil, f)
-    f.CloseButton = G.CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    f.TitleContainer = C.widgets.CreateFrame("Frame", nil, f)
+    f.CloseButton = C.widgets.CreateFrame("Button", nil, f, "UIPanelCloseButton")
     f.CloseButton:SetPoint("TOPRIGHT")
     f.rightProfessionTabs = {}
     f.RefreshRightTabs = function(self)
@@ -812,7 +819,7 @@ local function buildProfessionsFrame(C)
             n = n + 1
             local tab = self.rightProfessionTabs[n]
             if not tab then
-                tab = G.CreateFrame("CheckButton", nil, self, "ProfessionsFrameRightTabTemplateWrapper")
+                tab = C.widgets.CreateFrame("CheckButton", nil, self, "ProfessionsFrameRightTabTemplateWrapper")
                 self.rightProfessionTabs[n] = tab
                 if n == 1 then tab:SetPoint("TOPLEFT", self, "TOPRIGHT", 0, -60)
                 else tab:SetPoint("TOPLEFT", self.rightProfessionTabs[n - 1], "BOTTOMLEFT", 0, -2) end
@@ -822,14 +829,21 @@ local function buildProfessionsFrame(C)
         end
         for i = n + 1, #self.rightProfessionTabs do self.rightProfessionTabs[i]:Hide() end
     end
-    local page = G.CreateFrame("Frame", nil, f)
+    local page = C.widgets.CreateFrame("Frame", nil, f)
     page:SetAllPoints(f)
     f.CraftingPage = page
-    local list = G.CreateFrame("Frame", nil, page)
+    local list = C.widgets.CreateFrame("Frame", nil, page)
     list:SetPoint("TOPLEFT", 5, -72)
     list:SetSize(274, 580)
-    list.ScrollBox = G.CreateFrame("Frame", nil, list)
-    list.ScrollBox:SetAllPoints(list)
+    local box = C.widgets.CreateFrame("Frame", nil, list)
+    box:SetAllPoints(list)
+    box.rows = {}
+    box.ForEachFrame = function(self, fn)
+        for _, row in ipairs(self.rows) do
+            if row:IsShown() then fn(row, row.node) end
+        end
+    end
+    list.ScrollBox = box
     list.SelectRecipe = function(self, info, scroll)
         if not (info and info.learned) then return nil end
         page.selected = info
@@ -837,31 +851,83 @@ local function buildProfessionsFrame(C)
     end
     page.RecipeList = list
     page.SelectRecipe = function(self, info) self.selected = info end
-    local form = G.CreateFrame("Frame", nil, page)
+    local form = C.widgets.CreateFrame("Frame", nil, page)
     form:SetPoint("TOPLEFT", list, "TOPRIGHT", 2, 0)
     form:SetSize(655, 553)
     form.Background = form:CreateTexture(nil, "BACKGROUND")
     form.Background:SetAtlas("Professions-Recipe-Background-" .. "Tailoring")
     form.GetRecipeInfo = function() return page.selected end
     page.SchematicForm = form
-    local box = G.CreateFrame("EditBox", nil, page)
-    box:SetSize(50, 20)
-    box.SetValue = function(self, v) self.value = v; self:SetText(tostring(v)) end
-    box.GetValue = function(self) return self.value or 1 end
-    page.CreateMultipleInputBox = box
-    page.CreateButton = G.CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
-    page.CreateAllButton = G.CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+    local input = C.widgets.CreateFrame("EditBox", nil, page)
+    input:SetSize(50, 20)
+    input.SetValue = function(self, v) self.value = v; C.widgets.EditSet(self, tostring(v), false) end
+    input.GetValue = function(self) return self.value or 1 end
+    page.CreateMultipleInputBox = input
+    page.CreateButton = C.widgets.CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+    page.CreateAllButton = C.widgets.CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
     f:SetScript("OnHide", function() if C.state.trade then C:closeProfession(true) end end)
     return f
 end
 
+--- (Re)fill the recipe list of the open profession window, as Blizzard does when its data changes: one
+--- row per recipe the character knows (at most 60, highest skill first), then every callback an addon
+--- registered with ScrollUtil.AddInitializedFrameCallback, once per row. Returns the number of rows.
+function Client:fillRecipeList()
+    local C = self
+    local f = rawget(C.G, "ProfessionsFrame")
+    local id = C.state.trade
+    local p = id and C.char.profs[id]
+    if not (f and p) then return 0 end
+    local box = f.CraftingPage.RecipeList.ScrollBox
+    local known = {}
+    for _, r in ipairs(C.recipes[id] or {}) do
+        if p.known[r[1]] then known[#known + 1] = r end
+    end
+    table.sort(known, function(a, b)
+        if (a[5] or 0) ~= (b[5] or 0) then return (a[5] or 0) > (b[5] or 0) end
+        return a[1] < b[1]
+    end)
+    local n = math.min(#known, 60)
+    C:quiet(function()
+        for i = 1, n do
+            local row = box.rows[i]
+            if not row then
+                row = C.widgets.CreateFrame("Button", nil, box)
+                row:SetSize(270, 20)
+                row:SetPoint("TOPLEFT", box, "TOPLEFT", 0, -20 * (i - 1))
+                row.Label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+                row.Label:SetPoint("LEFT", row, "LEFT", 4, 0)
+                row.Count = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+                row.Count:SetPoint("LEFT", row.Label, "RIGHT", 0, 0)
+                box.rows[i] = row
+            end
+            local spell = known[i][1]
+            local info = C.recipeInfo(spell)
+            row.node = { GetData = function() return { recipeInfo = info } end }
+            row.Label:SetText(info.name or ("Recipe " .. spell))
+            row.Count:SetText((" [%d] "):format(info.numAvailable))
+            row.Count:SetShown(info.numAvailable > 0)
+            row:Show()
+        end
+        for i = n + 1, #box.rows do box.rows[i]:Hide() end
+    end)
+    for i = 1, n do
+        for _, cb in ipairs(C.scrollCallbacks or {}) do
+            if cb.box == box then
+                C:safecall("recipe list row callback", cb.callback, cb.owner, box.rows[i], box.rows[i].node)
+            end
+        end
+    end
+    return n
+end
+
 --- Open the character's own profession window. `ready` = false leaves the data "not ready" (the addon
---- retries); call C:professionReady() to deliver it.
+--- retries); set C.state.tradeReady = true and fire TRADE_SKILL_LIST_UPDATE to deliver it.
 function Client:openProfession(id, ready)
     local C = self
     local p = C.char.profs[id]
     if not p then error("wowstub: the character does not have profession " .. tostring(id)) end
-    local f = rawget(C.G, "ProfessionsFrame") or buildProfessionsFrame(C)
+    local f = rawget(C.G, "ProfessionsFrame") or C:quiet(buildProfessionsFrame, C)
     C.state.trade, C.state.tradeReady = id, ready ~= false
     f.professionInfo = { professionID = id, professionName = p.name, skillLevel = p.rank, maxSkillLevel = p.max,
                          skillModifier = 0, isPrimaryProfession = true, parentProfessionID = nil,
@@ -871,6 +937,7 @@ function Client:openProfession(id, ready)
     C.G.ShowUIPanel(f)
     C:fire("TRADE_SKILL_SHOW")
     C:fire("TRADE_SKILL_DATA_SOURCE_CHANGED")
+    C:burst(C.fillRecipeList, C)
     C:fire("TRADE_SKILL_LIST_UPDATE")
     return f
 end
@@ -902,7 +969,7 @@ function Client:openTrainer(prof, name)
     C.state.trainer = { prof = prof, services = svc, filters = { available = true, unavailable = true, used = false } }
     C.state.npc = name or "Stub the Trainer"
     if not rawget(C.G, "ClassTrainerFrame") then
-        local f = C.G.CreateFrame("Frame", "ClassTrainerFrame", C.G.UIParent)
+        local f = C.widgets.CreateFrame("Frame", "ClassTrainerFrame", C.G.UIParent)
         f:SetSize(338, 424)
         f:SetPoint("TOPLEFT", 16, -116)
         rawset(C.G, "ClassTrainerFrame_Update", function() C.trainerRedraws = (C.trainerRedraws or 0) + 1 end)
@@ -926,7 +993,7 @@ function Client:openMerchant(items, name)
     local C = self
     C.state.merchant, C.state.npc = items, name or "Stub the Merchant"
     if not rawget(C.G, "MerchantFrame") then
-        local f = C.G.CreateFrame("Frame", "MerchantFrame", C.G.UIParent)
+        local f = C.widgets.CreateFrame("Frame", "MerchantFrame", C.G.UIParent)
         f:SetSize(336, 444)
         f:SetPoint("TOPLEFT", 16, -116)
     end
@@ -959,7 +1026,7 @@ function Client:openAuctionHouse(listings)
     end
     C.state.auction, C.state.replicate = true, listings
     if not rawget(C.G, "AuctionHouseFrame") then
-        local f = C.G.CreateFrame("Frame", "AuctionHouseFrame", C.G.UIParent)
+        local f = C.widgets.CreateFrame("Frame", "AuctionHouseFrame", C.G.UIParent)
         f:SetSize(800, 538)
         f:SetPoint("TOPLEFT", 16, -116)
     end

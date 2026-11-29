@@ -605,9 +605,31 @@ return function(T)
                 end
             end
         end
-        if not L.stepWith(only, circlet) or not only.knownCost or only.knownCost < 10 * (both.knownCost or 0) then
-            return nil, ("Mooncloth Circlets are not the dear alternative at these prices (Circlet route %s, with Shoulders %s)")
-                :format(L.gold(only.knownCost), L.gold(both.knownCost))
+        -- The claim's condition, worked out from the data and the prices - not from the route it judges (a
+        -- solver with a wall plans Shoulders to 25% and Circlets after, and that mixed route must not be the
+        -- yardstick): Shoulders alone from 280 to 300, a craft a point over its chance, bought materials less
+        -- what a vendor pays, against the route of someone who knows only the Circlet.
+        local alone = 0
+        do
+            local row = rows[shoulders]
+            local each = 0
+            for i = 1, #row[F.MATS], 2 do
+                local id = row[F.MATS][i]
+                local facts = SW.Data.items[id]
+                local unit = min(market[id] or math.huge, facts and facts[1] > 0 and facts[1] or math.huge)
+                each = each + unit * row[F.MATS][i + 1]
+            end
+            local facts = row[F.ITEM] > 0 and SW.Data.items[row[F.ITEM]]
+            if facts and not facts[4] then each = max(0, each - facts[2] * row[F.QTY]) end
+            for rank = 280, 299 do
+                local p = L.chance(row[F.YELLOW], row[F.GREY], rank)
+                alone = alone + (p > 0 and each / p or math.huge)
+            end
+        end
+        if alone == math.huge then return nil, "Runecloth Shoulders are grey before 300 or have an unlisted material: the claim's condition is gone" end
+        if not L.stepWith(only, circlet) or not only.knownCost or only.knownCost < 10 * alone then
+            return nil, ("Mooncloth Circlets are not the dear alternative at these prices (Circlet route %s, Shoulders alone %s)")
+                :format(L.gold(only.knownCost), L.gold(alone))
         end
         if L.stepWith(both, circlet) then
             return false, ("knowing both, 280-300 still uses Mooncloth Circlet: %s for %s (Shoulders are under 25%% from %d of these ranks)")
@@ -686,6 +708,12 @@ return function(T)
         for _, e in ipairs((T.matrix())) do
             for i, s in ipairs(e.route.steps) do
                 local mf = s.madeFor
+                -- the changelog's own picture: "1-26 Bolt of Linen Cloth" made first, then "26-36 Bolt of Linen Cloth" for skill
+                local nxt = e.route.steps[i + 1]
+                if mf and (mf.extra or 0) == 0 and nxt and nxt.spell == s.spell and not nxt.madeFor and nxt.from == s.to
+                   and not (e.opts.breaks and e.opts.breaks[nxt.from]) then
+                    bag:add("%s: %s twice in a row (%d-%d made first, %d-%d for skill)", e.label, L.spell(s.spell), s.from, s.to, nxt.from, nxt.to)
+                end
                 if mf and (mf.extra or 0) > 0 then
                     merged = merged + 1
                     local qty = max(1, s.qty or 1)

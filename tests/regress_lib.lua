@@ -435,6 +435,48 @@ function I.safeIntermediates(e)
     return v
 end
 
+--- The lower guess of a requirement is an escape hatch (Solver.lua LEARN_GAP_FALLBACK: "only where the safe
+--- estimate leaves no recipe at all, and always flagged to the player as an estimate"). A step that starts
+--- below its recipe's ordinary estimate must be flagged, and there must be no recipe the character can simply
+--- learn or already knows - a trainer's, not on a cooldown, its station buildable - that gives skill at that
+--- rank by its own ordinary estimate. Recipes that need a tool are not counted as such a witness (whether
+--- the tool can be had is the planner's business), nor are recipes that would have to be bought.
+function I.fallback(e)
+    local v, SW, o = {}, e.SW, e.opts
+    local bySpell = L.rows(SW, e.prof)
+    local data = SW.Data.professions[e.prof]
+    local function witness(rank, notSpell)
+        for _, row in ipairs(data and data[2] or {}) do
+            local spell, src = row[F_SPELL], row[F_SRC]
+            local only = L.FACTION_ONLY[spell]
+            local can = (o.known and o.known[spell])
+                or ((src == "t" or src == "a" or src == "c") and not (only and o.faction and o.faction ~= only))
+            if can and spell ~= notSpell and not L.COOLDOWN[spell] and #(row[F_TOOLS] or {}) == 0
+               and not (row[F_CAMP] and not (o.stationRank and o.stationRank[row[F_STATION]])) then
+                local _, grey = colours(row, o)
+                if L.need(SW, row, o) <= rank and rank < grey then return row end
+            end
+        end
+    end
+    for _, s in ipairs(e.route.steps or {}) do
+        local row = bySpell[s.spell]
+        if row then
+            local safe, low = L.need(SW, row, o)
+            if s.from < safe then
+                if not s.learnEstimated then
+                    v[#v + 1] = ("%s starts below its recipe's estimate (%d) and does not say it is an estimate"):format(where(s), safe)
+                end
+                local w = witness(s.from, s.spell)
+                if w then
+                    v[#v + 1] = ("%s starts at the lower guess of what it needs (%d; the ordinary estimate is %d) where %s can be learned and gives skill")
+                        :format(where(s), low, safe, L.spell(w[F_SPELL]))
+                end
+            end
+        end
+    end
+    return v
+end
+
 --- Recipes the character cannot have are not on the route: recipe items unless known or bought (with the
 --- purchase on the route, once), quest recipes unless known, another specialization's, the other
 --- faction's, anything on a cooldown; leather is never made for the route.
@@ -638,6 +680,54 @@ function I.totals(e)
     return v
 end
 
+--- The route's stated cost against what its list spends. However the planner shares the cost out between
+--- a make-first step and the steps that use what it made, the whole is no less than what the list buys
+--- less what a vendor pays for everything made and not used up by the route ("never a gain": a craft that
+--- sells above its materials is free, not income), and no more than what the list buys. Checked where
+--- every step is priced and nothing in the bags is discounted.
+function I.spend(e)
+    local v, SW, o, r = {}, e.SW, e.opts, e.route
+    if o.haveMats or r.cost == nil then return v end
+    local bySpell = L.rows(SW, e.prof)
+    local steps = r.steps or {}
+    local bought, sold, stated = 0, 0, 0
+    for i, s in ipairs(steps) do
+        local row = bySpell[s.spell]
+        if not row or s.cost == nil or not finite(s.crafts) then return v end
+        stated = stated + s.cost
+        for _, m in ipairs(s.mats or {}) do
+            if m.priceSource ~= "made" then
+                if m.unit == nil then return v end
+                -- a step that makes its own intermediates is costed by the craft, its list in whole crafts
+                -- of each (Solver.MatCount): the cost's own basis here
+                bought = bought + (s.make and m.per * s.crafts or (m.count or 0)) * m.unit
+            end
+        end
+        local facts = row[F_ITEM] > 0 and SW.Data.items and SW.Data.items[row[F_ITEM]]
+        local each = (facts and not facts[4]) and facts[2] or 0
+        local made = s.crafts * max(1, row[F_QTY])
+        if s.madeFor then
+            -- only the units beyond what later steps take ready made are there to sell
+            local used = 0
+            for k = i + 1, #steps do
+                for _, m in ipairs(steps[k].mats or {}) do
+                    if m.id == s.item and m.priceSource == "made" then used = used + (m.count or 0) end
+                end
+            end
+            made = max(0, made - max(0, used - ((o.held and o.held[s.item]) or 0)))
+        end
+        sold = sold + made * each
+    end
+    local tol = 1e-6 * max(1, bought) + 0.01 * #steps
+    if stated < bought - sold - tol then
+        v[#v + 1] = ("the steps say %.0fc; the list buys %.0fc and a vendor pays %.0fc for what is made and not used: %.0fc spent")
+            :format(stated, bought, sold, bought - sold)
+    elseif stated > bought + tol then
+        v[#v + 1] = ("the steps say %.0fc; the whole list costs %.0fc"):format(stated, bought)
+    end
+    return v
+end
+
 --- A step costs what its list says: its materials at the cheapest price known (vendor or auction), less
 --- what a vendor pays for the crafts, never under nothing. Skipped where owned materials are discounted.
 function I.stepcost(e)
@@ -670,10 +760,13 @@ function I.stepcost(e)
             local sale = (facts and not facts[4]) and facts[2] * row[F_QTY] or 0
             local tol = 1e-6 * max(1, sum * s.crafts) + 0.01
             if s.madeFor then
-                -- consumed by the route (and, merged with a run for skill, partly sold): between the two
-                local hi, lo = sum * s.crafts, max(0, sum - sale) * s.crafts
-                if s.cost > hi + tol or s.cost < lo - tol then
-                    v[#v + 1] = ("%s costs %.0fc; its materials say %.0f-%.0fc"):format(where(s), s.cost, lo, hi)
+                -- A make-first step costs at most its materials and never under nothing. How much less is the
+                -- planner's bookkeeping, and it has changed: 1.5.3 charged the materials in full (less the sale
+                -- of the ones made for skill) and threw away what the users' sales left over; since then the
+                -- step is credited that surplus. Either way the route as a whole has to add up: I.spend.
+                local hi = sum * s.crafts
+                if s.cost > hi + tol or s.cost < -tol then
+                    v[#v + 1] = ("%s costs %.0fc; its materials say 0-%.0fc"):format(where(s), s.cost, hi)
                 end
             else
                 local want = max(0, sum - sale) * s.crafts

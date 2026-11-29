@@ -11,9 +11,11 @@
 --     and text is measured as 0.55 x font size per character with naive wrapping. Enough for code that
 --     branches on "does it fit", not for pixel questions.
 --   * Every method call is counted by name (C.counts). A method the stub does not know is still answered
---     - it returns nothing - and is listed in C.unknown as "Type:Method", so a call to something that may
---     not exist in the client shows up in the smoke report instead of passing silently. The method names
---     the stub knows are from the retail/Classic widget API; none was checked against the Forever client.
+--     - it returns nothing - and is listed in C.unknown as "Type:Method" (C.unknownWhere has the first
+--     line that called it), so a call to something that may not exist in the client shows up instead of
+--     passing silently: tests/smoke.lua fails on one it was not told about, because a mistyped method
+--     name is a Lua error in the game. The method names the stub knows are from the retail/Classic
+--     widget API; none was checked against the Forever client.
 local M = {}
 
 local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
@@ -95,6 +97,10 @@ function M.install(C)
             counts[key] = (counts[key] or 0) + 1
             local s = type(self) == "table" and rawget(self, "__s")
             local label = ((s and s.type) or "?") .. ":" .. key
+            if not unknown[label] then
+                local info = debug.getinfo(2, "Sl")
+                C.unknownWhere[label] = info and (info.short_src .. ":" .. (info.currentline or 0)) or "?"
+            end
             unknown[label] = (unknown[label] or 0) + 1
         end
         fallbacks[key] = f

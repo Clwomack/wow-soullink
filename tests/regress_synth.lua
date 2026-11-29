@@ -124,6 +124,13 @@ return function(T)
         if r.cost ~= nil then bag:add("the route states a full cost (%s) with an unpriced step", tostring(r.cost)) end
         if not (r.knownCost and r.knownCost > 0) then bag:add("nothing of the route is priced") end
         if not r.pricesUnknown then bag:add("the route does not say part of it is unpriced") end
+        -- "for the page to say out loud": pricedTo is where the first step without a price starts
+        for _, s in ipairs(r.steps) do
+            if s.cost == nil then
+                if r.pricedTo ~= s.from then bag:add("pricedTo is %s; the first unpriced step starts at %d", tostring(r.pricedTo), s.from) end
+                break
+            end
+        end
         return bag:result(show(r, names))
     end)
 
@@ -335,6 +342,36 @@ return function(T)
         return bag:result("14 cases")
     end)
 
+    test("syn.fallback", "The lower guess of a requirement is an escape hatch: not used while another recipe gives skill, used (and flagged) where nothing else does",
+        "Solver LEARN_GAP_FALLBACK 'only where the safe estimate leaves no recipe at all, and always flagged to the player as an estimate'", function()
+        local bag = T.bag()
+        -- EARLY: a trainer recipe nobody has seen a requirement for, yellow at 100, grey at 110: estimated 90, at the lowest 70
+        local function case(withSafe, from)
+            local recipes = { N("EARLY", R{ 2, item = 902, yellow = 100, grey = 110, learn = 0, src = "t", mats = { 912, 1 } }) }
+            if withSafe then recipes[2] = N("SAFE", R{ 1, item = 901, yellow = 300, grey = 400, mats = { 911, 1 } }) end
+            return plan(recipes, { [911] = 1000, [912] = 1 }, from, 100)
+        end
+        -- SAFE costs a thousand times as much and gives skill: EARLY still waits for 90
+        local r, names = case(true, 80)
+        for rank = 80, 89 do
+            if at(r, names, rank) == "EARLY" then bag:add("EARLY (estimated 90) is planned at %d although SAFE gives skill there: %s", rank, show(r, names)) break end
+        end
+        if at(r, names, 90) ~= "EARLY" then bag:add("EARLY, a thousandth of the price, is not planned at 90: %s", show(r, names)) end
+        -- nothing else: the lower guess (70) carries the route from 80, and says it is a guess
+        r, names = case(false, 80)
+        local s = r.steps[1]
+        if not s or s.from ~= 80 or not only(r, names, "EARLY", 80, 100) then
+            bag:add("with nothing else to make, the route does not use the lower guess from 80: %s", show(r, names))
+        else
+            if not s.learnEstimated then bag:add("the step made on the lower guess is not flagged as an estimate") end
+            if (s.learn or 0) > 80 then bag:add("the step from 80 says it is learned at %s", tostring(s.learn)) end
+        end
+        -- below even the lower guess there is nothing to plan: the route says where it stops
+        r, names = case(false, 60)
+        if #r.steps > 0 or r.gapAt ~= 60 then bag:add("from 60, under the lowest guess: %s (gap reported at %s)", show(r, names), tostring(r.gapAt)) end
+        return bag:result("waits for 90 while SAFE gives skill; from 80 on the lower guess, flagged; nothing below 70")
+    end)
+
     ------------------------------------------------------------------------------------------ what you have
 
     test("syn.have", "Only the units in the bags count as paid for: ten of a material do not make a fifty-craft step look free",
@@ -355,6 +392,24 @@ return function(T)
         return bag:result("10 of 50 held changes nothing, 50 of 50 is used up")
     end)
 
+    test("syn.have.free", "\"Plan around what I own\": the units in the bags cost nothing, so using them up wins over the cheapest thing to buy",
+        "CHANGELOG 1.2.0 'Plan around what I own'; Solver opts.haveFree 'the units you have cost nothing'", function()
+        local bag = T.bag()
+        local function case(free)
+            return plan({
+                N("A", R{ 1, item = 901, yellow = 300, grey = 400, mats = { 911, 1 } }),     -- X, 1s each, ten in the bags
+                N("B", R{ 2, item = 902, yellow = 301, grey = 400, mats = { 912, 1 } }),     -- Y, 5c each
+            }, { [911] = 100, [912] = 5 }, 100, 110, { haveMats = { [911] = 10 }, held = { [911] = 10 }, haveFree = free or nil })
+        end
+        -- held units count a tenth of their price: A is 10c a craft, B 5c
+        local r, names = case(false)
+        if not only(r, names, "B", 100, 110) then bag:add("without the switch, 10c of owned X beats 5c of Y: %s", show(r, names)) end
+        -- with the switch they count nothing: A is free
+        r, names = case(true)
+        if not only(r, names, "A", 100, 110) then bag:add("with the switch on, the ten X in the bags are not used up: %s", show(r, names)) end
+        return bag:result("owned at a tenth of the price B (5c) wins; owned for free A is used up")
+    end)
+
     ------------------------------------------------------------------------------------------ shape
 
     test("syn.breaks", "A craft worth three points still ends its run at a trainer visit",
@@ -368,6 +423,37 @@ return function(T)
         end
         if #r.steps ~= 2 or r.steps[1].to ~= 50 then bag:add("not two runs meeting at 50: %s", show(r, names)) end
         return bag:result(show(r, names))
+    end)
+
+    -- A is orange all the way; B can be made at 105 and 106 only (learned at 105, grey at 107).
+    local function switchCase(a, b)
+        return plan({
+            N("A", R{ 1, item = 901, yellow = 300, grey = 400, mats = { 911, 1 } }),
+            N("B", R{ 2, item = 902, yellow = 107, grey = 107, learn = 105, src = "t", mats = { 912, 1 } }),
+        }, { [911] = a, [912] = b }, 100, 110)
+    end
+
+    test("syn.switch", "Changing recipe costs about three skill points: two points a little cheaper are not worth two changes, a real saving is",
+        "Solver SWITCH_PENALTY 'switching recipe costs as much as ~3 skill points (fewer, longer steps)'", function()
+        local bag = T.bag()
+        -- A 1s (2s a point with its time), B 50c (1s50c): 1s saved over two points, against two changes of recipe
+        local r, names = switchCase(100, 50)
+        if #r.steps ~= 1 or not only(r, names, "A", 100, 110) then bag:add("a recipe 50c cheaper for two points cuts the run in three: %s", show(r, names)) end
+        -- A 50s: B saves 49s50c a point
+        r, names = switchCase(5000, 50)
+        if at(r, names, 105) ~= "B" then bag:add("a recipe a hundredth of the price is not taken where it can be made: %s", show(r, names)) end
+        return bag:result("one step when B saves 50c a point; B taken when it saves 49s")
+    end)
+
+    test("syn.switch.whole", "...and a recipe worth changing to is made while it stays the cheapest: not left a point early for one forty times the price",
+        "Solver SWITCH_PENALTY; CHANGELOG 1.5.0 'One route ... the cheapest one'", function()
+        -- A 20s, B 50c at 105 and 106. B for both points costs no more changes of recipe than B for one.
+        local r, names = switchCase(2000, 50)
+        if at(r, names, 105) == "B" and at(r, names, 106) ~= "B" then
+            return false, ("%s - B (50c) is made at 105 and dropped at 106 for A (20s), where B still gives a sure point: 19s50c dearer for the same steps and crafts")
+                :format(show(r, names))
+        end
+        return true, show(r, names)
     end)
 
     test("syn.gap", "Where nothing can raise skill the route stops there and names what would carry it on; with that recipe for sale it buys it and goes on",
@@ -392,6 +478,24 @@ return function(T)
         for _, v in ipairs(L.I.totals(e)) do bag:add("recipe at 5s: %s", v) end
         if r.gapAt or (r.steps[#r.steps] and r.steps[#r.steps].to) ~= 60 then bag:add("recipe at 5s: the route does not reach 60 (%s)", show(r, names)) end
         return bag:result("stops at 30 naming the recipe; buys it at 5s and reaches 60")
+    end)
+
+    test("syn.recipe.worth", "A recipe for sale is bought when it saves more than it costs, and only then: its price counts, once",
+        "Solver 'starting on a recipe you have to buy costs the recipe, once'; CHANGELOG 1.0.0 'recipes bought on the AH planned in, with their price'", function()
+        local bag = T.bag()
+        -- ten crafts: DEAR at 10s each, BOUGHT at 10c each once its recipe is bought - 99s saved
+        local function case(recipePrice)
+            return plan({
+                N("DEAR", R{ 1, item = 901, yellow = 300, grey = 400, mats = { 911, 1 } }),
+                N("BOUGHT", R{ 2, item = 902, yellow = 301, grey = 400, learn = 1, src = "r", ritem = 990, mats = { 912, 1 } }),
+            }, { [911] = 1000, [912] = 10, [990] = recipePrice }, 100, 110)
+        end
+        local r, names = case(5000)
+        if not only(r, names, "BOUGHT", 100, 110) then bag:add("a recipe at 50s that saves 99s is not bought: %s", show(r, names)) end
+        if r.cost ~= 5100 then bag:add("the route with the recipe bought costs %s, not 51s (ten crafts and the recipe once)", tostring(r.cost)) end
+        r, names = case(50000)
+        if not only(r, names, "DEAR", 100, 110) then bag:add("a recipe at 5g is bought to save 99s: %s", show(r, names)) end
+        return bag:result("bought at 50s to save 99s (51s in all); not bought at 5g")
     end)
 
     test("syn.vendor", "A recipe a vendor sells is planned at the vendor's price when that is under the auction's (and at a price the player saw, first); bought once",
@@ -545,6 +649,24 @@ return function(T)
         return bag:result("the cheaper by default with the other offered; the chosen one when asked")
     end)
 
+    test("syn.prefer.floor", "...and the 25% floor does not hold a chosen recipe back: it decides what is recommended, never what a player may make",
+        "Solver CHANCE_FLOOR 'unless they asked for this one ... A choice outranks our judgement about the odds'", function()
+        local bag = T.bag()
+        -- LOW1 and LOW2 are interchangeable, 10% at 105: 20s and 21s a point, 50s and 52s under the floor. HIGH: 31s.
+        local function case(prefer)
+            return plan({
+                N("LOW1", R{ 1, item = 901, yellow = 60, grey = 110, mats = { 911, 1 } }),
+                N("LOW2", R{ 2, item = 902, yellow = 60, grey = 110, mats = { 913, 1 } }),
+                N("HIGH", R{ 3, item = 903, yellow = 300, grey = 400, mats = { 912, 1 } }),
+            }, { [911] = 100, [913] = 110, [912] = 3000 }, 105, 106, { prefer = prefer })
+        end
+        local r, names = case(nil)
+        if at(r, names, 105) ~= "HIGH" then bag:add("nothing chosen: the 10%% recipe is recommended over a sure one at 31s (%s)", show(r, names)) end
+        r, names = case({ [2] = true })
+        if at(r, names, 105) ~= "LOW2" then bag:add("LOW2 chosen by the player (21s a point against 31s) is refused for its odds: %s", show(r, names)) end
+        return bag:result("unchosen, a 10% recipe loses to 31s a point; chosen, it is planned")
+    end)
+
     test("syn.colors", "Colours the game itself showed beat the datamined ones",
         "Solver 'Thresholds the game itself showed us beat our datamined ones'", function()
         local bag = T.bag()
@@ -561,7 +683,166 @@ return function(T)
         return bag:result("a recipe seen grey at 105 is not planned at 110")
     end)
 
+    ------------------------------------------------------------------------------------------ make first
+
+    -- BOLT (two X) is what USER is made of, one a craft. Nothing here sells to a vendor, so a cost is what is spent.
+    local BOLT, X = 921, 911
+    local function boltCase(yellow, grey, prices, from, to, extra)
+        return plan({
+            N("BOLT", R{ 1, item = BOLT, yellow = yellow, grey = grey, mats = { X, 2 } }),
+            N("USER", R{ 2, item = 902, yellow = 300, grey = 400, mats = { BOLT, 1 } }),
+        }, prices, from, to, extra)
+    end
+    -- crafts in all: the steps' own and the intermediates made on the way for them
+    local function casts(route)
+        local n = 0
+        for _, s in ipairs(route.steps or {}) do
+            n = n + (s.crafts or 0)
+            for _, m in ipairs(s.make or {}) do n = n + math.ceil((s.crafts or 0) * m.per - 1e-6) end
+        end
+        return n
+    end
+
+    test("syn.first", "Bolts first, all of them: cheaper made than bought and still giving skill, they are one step of their own; the steps after it take them ready made and the list buys the cloth",
+        "CHANGELOG 1.4.0 'Bolts first, all of them', 1.4.3 'Made first when it pays, even when the auction house is a little cheaper'; Solver MAKE THEM FIRST", function()
+        local bag = T.bag(6)
+        local function check(what, r, names, e, held)
+            local step = L.madeFirst(r, BOLT)
+            if not step then bag:add("%s: no step makes the bolts first (%s)", what, show(r, names)) return end
+            if step.from ~= 100 then bag:add("%s: the bolts step starts at %d, not where the route starts", what, step.from) end
+            local list = L.shopping(r)
+            if (list[BOLT] or 0) > 0 then bag:add("%s: the list still buys %s bolts", what, tostring(list[BOLT])) end
+            if (list[X] or 0) ~= 2 * step.crafts then bag:add("%s: the list buys %s X for %d bolts (two each)", what, tostring(list[X]), step.crafts) end
+            local used = 0
+            for _, s in ipairs(r.steps) do
+                for _, m in ipairs(s.mats or {}) do
+                    if m.id == BOLT then
+                        used = used + (m.count or 0)
+                        if m.priceSource ~= "made" or m.unit ~= 0 then bag:add("%s: %d-%d %s takes its bolts as '%s' at %sc", what, s.from, s.to, names[s.spell], tostring(m.priceSource), tostring(m.unit)) end
+                    end
+                end
+            end
+            if used == 0 then bag:add("%s: bolts are made first and nothing uses one (%s)", what, show(r, names)) end
+            if step.crafts < used - (held or 0) then bag:add("%s: %d bolts made (%d held) for %d used", what, step.crafts, held or 0, used) end
+            for _, check in ipairs({ L.I.cover, L.I.madefirst, L.I.totals, L.I.costs, L.I.nosplit }) do
+                for _, v in ipairs(check(e)) do bag:add("%s: %s", what, v) end
+            end
+        end
+        -- bolts orange to 110, grey at 115: 20c made, 25c bought
+        local r, names, e = boltCase(110, 115, { [X] = 10, [BOLT] = 25 }, 100, 130)
+        check("bolt 25c at auction, 20c made", r, names, e)
+        -- five of them already in the bags: five fewer to make
+        r, names, e = boltCase(110, 115, { [X] = 10, [BOLT] = 25 }, 100, 130, { held = { [BOLT] = 5 }, haveMats = { [BOLT] = 5 } })
+        check("5 bolts held", r, names, e, 5)
+        -- orange bolts a twentieth cheaper bought (19s against 20s of X): made first all the same, for the skill they give
+        r, names, e = boltCase(120, 140, { [X] = 1000, [BOLT] = 1900 }, 100, 130)
+        check("bolt 19s at auction, 20s made", r, names, e)
+        return bag:result("made first when cheaper made, less the five held, and when a twentieth cheaper bought")
+    end)
+
+    test("syn.first.reach", "A make-first step claims no more skill than its crafts can give",
+        "Solver MakeAllStep 'the skill they are expected to reach'; any solver", function()
+        local r, names, e = boltCase(120, 140, { [X] = 1000, [BOLT] = 1900 }, 100, 130)
+        local bag = T.bag()
+        for _, v in ipairs(L.I.crafts(e)) do bag:add("%s", v) end
+        for _, v in ipairs(L.I.cover(e)) do bag:add("%s", v) end
+        return bag:result(show(r, names))
+    end)
+
+    test("syn.first.bought", "Bought cheaper than made, it stays bought - and a bolt that gives next to no skill is not made first for a copper",
+        "CHANGELOG 1.4.0 'Bought cheaper than made (Rugged Leather), it stays bought', 1.5.0 'it no longer makes 244 Linen bolts to save a few copper'; Solver PaysToMakeFirst", function()
+        local bag = T.bag()
+        local function check(what, r, names)
+            local made = L.madeFirst(r, BOLT)
+            for _, s in ipairs(r.steps) do
+                if s.make then made = made or s end
+            end
+            if made then bag:add("%s: the bolts are made (%s)", what, show(r, names)) return end
+            local list = L.shopping(r)
+            if (list[BOLT] or 0) <= 0 or (list[X] or 0) > 0 then bag:add("%s: the list buys %s bolts and %s X", what, tostring(list[BOLT]), tostring(list[X])) end
+        end
+        -- a bolt for 5c at auction, 20c of X to make: USER with bought bolts is the route
+        local r, names = boltCase(120, 140, { [X] = 10, [BOLT] = 5 }, 100, 130)
+        check("bolt 5c at auction, 20c made", r, names)
+        -- a bolt a copper cheaper bought, and nearly grey (one point in ten): ten crafts for a point are not worth making
+        r, names = boltCase(10, 110, { [X] = 10, [BOLT] = 19 }, 100, 110)
+        check("bolt 19c at auction, 20c made, 10% a point", r, names)
+        return bag:result("bought at a quarter of the price; bought when a copper cheaper and making them gives a tenth of a point each")
+    end)
+
+    test("syn.first.sticky", "The last route's choice about making them first stands against a small move in price, either way, and gives way to a big one",
+        "Solver STABLE 'a make-first step only when it pays by that much more (or less)'; PaysToMakeFirst 'the last route's choice stands unless the other way is STICKY better'", function()
+        -- X 10s (a bolt made: 20s). Planned afresh, the bolts are bought up to 10s at auction and made first from 10s50c.
+        local function case(auction, last)
+            local extra
+            if last then
+                local previous, made, makes = L.remember(last, false)
+                extra = { previous = previous, previousMade = made, previousMakes = makes }
+            end
+            return boltCase(120, 140, { [X] = 1000, [BOLT] = auction }, 100, 130, extra)
+        end
+        local madeLast, boughtLast = case(1900), case(500)
+        if not L.madeFirst(madeLast, BOLT) or L.madeFirst(boughtLast, BOLT) then
+            return nil, "bolts at 19s are not made first, or bolts at 5s are: the situation is not there"
+        end
+        local bag = T.bag()
+        local function first(auction, last) return L.madeFirst(case(auction, last), BOLT) ~= nil end
+        if first(1000, nil) then bag:add("planned afresh with the bolt at 10s, the bolts are made first: the test's own yardstick moved") end
+        if not first(1100, nil) then bag:add("planned afresh with the bolt at 11s, the bolts are not made first: the test's own yardstick moved") end
+        if not first(1000, madeLast) then bag:add("the last route made the bolts first; at 10s a bolt (afresh: bought) the step is dropped") end
+        if first(1100, boughtLast) then bag:add("the last route bought its bolts; at 11s a bolt (afresh: made first) a make-first step appears") end
+        if first(700, madeLast) then bag:add("the last route made the bolts first; at 7s a bolt, a third of their cost made, they are still made first") end
+        if not first(1500, boughtLast) then bag:add("the last route bought its bolts; at 15s a bolt they are still not made first") end
+        return bag:result("made first last time: kept at 10s, dropped at 7s; bought last time: kept at 11s, made first at 15s")
+    end)
+
+    test("syn.first.undone", "Deciding against 'make them first' leaves the route no worse than it was: never dearer and longer than making the bolts on the way",
+        "Solver MAKE THEM FIRST 'could not plan the rest that way: keep the route as it was'; CHANGELOG 1.5.0 'One route ... the cheapest one'", function()
+        -- bolts orange to 120: USER making its own bolt is two points for 20c and two crafts - 16 of each for the
+        -- 30 points (the last ten with the bolt yellow), 3s20c. BOLT alone is a point a craft: 34 crafts, 6s80c.
+        local r, names = boltCase(120, 140, { [X] = 10, [BOLT] = 25 }, 100, 130)
+        local gold, n = r.knownCost or math.huge, casts(r)
+        local best = 320 + 100 * 32
+        if gold + 100 * n > best * 1.05 then
+            return false, ("%s: %.0fc and %d crafts, where USER making its own bolts takes 320c and 32 crafts (%+.0f%% by gold and a silver a craft)")
+                :format(show(r, names), gold, n, 100 * ((gold + 100 * n) / best - 1))
+        end
+        return true, ("%s: %.0fc, %d crafts"):format(show(r, names), gold, n)
+    end)
+
+    test("syn.first.dropped", "A 'make them first' step that turns out not to be needed leaves no hole: its ranks are planned like any other",
+        "CHANGELOG 1.4.3 'Fixed: routes with skill missing in the middle'; Solver 'the rest needs none after all'", function()
+        -- USER takes five bolts, and both it and the bolt turn yellow at 110. Making the bolts the plan first
+        -- asked for carries the skill so far that what is left needs fewer, and the count never settles
+        -- (found by search: this drives 1.5.3 through 'the rest needs none after all'; with that branch
+        -- taken out, the route has no step at all from 100 to 130).
+        local bag = T.bag()
+        for _, auction in ipairs({ 1900, 1990 }) do
+            local r, names, e = plan({
+                N("BOLT", R{ 1, item = BOLT, yellow = 110, grey = 130, mats = { X, 2 } }),
+                N("USER", R{ 2, item = 902, yellow = 110, grey = 140, mats = { BOLT, 5 } }),
+            }, { [X] = 1000, [BOLT] = auction }, 100, 130)
+            for _, check in ipairs({ L.I.cover, L.I.crafts, L.I.madefirst, L.I.totals, L.I.costs }) do
+                for _, v in ipairs(check(e)) do bag:add("bolt %dc at auction: %s (%s)", auction, v, show(r, names)) end
+            end
+        end
+        return bag:result("every rank from 100 to 130 has a step, with the bolt at 19s and at 19s90c")
+    end)
+
     ------------------------------------------------------------------------------------------ arithmetic
+
+    test("syn.static", "The fewest-crafts fallback weighs materials by the vendor value of what they are smelted from: six Bronze Bars are half again dearer than twelve Copper",
+        "Solver 'how heavy the materials are': '6 bronze bars expand to 3 copper + 3 tin ore = 90c, against 12 copper bars = 60c'", function()
+        local SW = T.SW("game")
+        if not SW.Data.smelting then return nil, "Data/Smelting.lua is not loaded" end
+        local bronze = SW.Solver.StaticWeight(R{ 1, yellow = 1, grey = 2, mats = { L.itemId("Bronze Bar"), 6 } })
+        local copper, kinds = SW.Solver.StaticWeight(R{ 2, yellow = 1, grey = 2, mats = { L.itemId("Copper Bar"), 12 } })
+        local bag = T.bag()
+        if bronze ~= 90 then bag:add("6 Bronze Bars weigh %s, not 90", tostring(bronze)) end
+        if copper ~= 60 then bag:add("12 Copper Bars weigh %s, not 60", tostring(copper)) end
+        if kinds ~= 1 then bag:add("one kind of material counted as %s", tostring(kinds)) end
+        return bag:result("6 bronze 90c, 12 copper 60c")
+    end)
 
     test("syn.counts", "Counting: a cloak and its bolt are two points; parts that come two at a time are whole crafts; luck never goes under the fewest crafts",
         "CHANGELOG 1.4.0 'Linen Cloak 1-20 is 10 cloaks, not 19', 'made in whole crafts'; Solver EffStats, PointCrafts, MatCount, LuckCrafts", function()

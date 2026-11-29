@@ -32,8 +32,10 @@ return function(T)
         "any solver; CHANGELOG 1.5.0 'counts as free, never as a gain'", I.costs)
     inv("inv.totals", "The route's crafts and cost equal the sum of its steps (and what they need first)",
         "any solver", I.totals)
-    inv("inv.stepcost", "A step costs its materials at the cheapest known price less what a vendor pays, never under nothing",
+    inv("inv.stepcost", "A step costs its materials at the cheapest known price less what a vendor pays, never under nothing (a make-first step: at most its materials)",
         "Solver ONE ROUTE, craftCost", I.stepcost)
+    inv("inv.spend", "The route never says it costs less than it spends (what the list buys, less what a vendor pays for what is made and not used) nor more than its list",
+        "any solver; CHANGELOG 1.5.0 'counts as free, never as a gain', 1.4.0 'their cloth is on the bolt step, counted once'", I.spend)
     inv("inv.breaks", "No step runs through a trainer visit (75 / 150 / 225)",
         "Solver 'Ranks a step may not run through'", I.breaks)
     inv("inv.nosplit", "No split steps: one recipe is never two steps side by side, unless a trainer visit parts them",
@@ -48,6 +50,8 @@ return function(T)
         "Solver 'Tools: before the first step that needs one'", I.prereqs)
     inv("inv.safe", "An intermediate made on the way is learnable by the planner's ordinary estimate, not only its fallback",
         "Solver LEARN_GAP_FALLBACK 'only where the safe estimate leaves no recipe at all'", I.safeIntermediates)
+    inv("inv.fallback", "A step starts below its recipe's ordinary estimate only where nothing else can be learned that gives skill, and says it is an estimate",
+        "Solver LEARN_GAP_FALLBACK 'the escape hatch: only where the safe estimate leaves no recipe at all, and always flagged'", I.fallback)
     inv("inv.luck", "The luck setting keeps its promise: one z per route, never under the setting's own, the list lasting as often as promised",
         "CHANGELOG 1.5.3 'The shopping list lasts'; Solver THE WHOLE LIST", I.luck)
 
@@ -212,19 +216,19 @@ return function(T)
         return "(same steps, other counts or costs)", "(same steps, other counts or costs)"
     end
 
-    test("inv.same.interp", "Lua 5.1 and LuaJIT plan the same routes (nothing decided by the order a table is walked in)",
-        "any solver", function()
-        local other = type(jit) == "table" and "lua5.1" or "luajit"
+    -- The fingerprint routes (T.FINGERPRINT) as another process plans them, compared with this one's:
+    -- `interp` runs this suite with --fingerprint (same PI_ROOT, same prices). nil when it cannot be run.
+    local function againstProcess(interp, who)
         local script = (arg and arg[0]) or (T.DIR .. "/regress.lua")
-        local pipe = io.popen(("%s %s --fingerprint 2>&1"):format(other, script))
-        if not pipe then return nil, "cannot start " .. other end
+        local pipe = io.popen(('%s "%s" --fingerprint 2>&1'):format(interp, script))
+        if not pipe then return nil end
         local theirs, got = {}, 0
         for line in pipe:lines() do
             local label, hash, shape = line:match("^(.-)\t(%S+)\t(.*)$")
             if label then theirs[label] = { hash = hash, shape = shape } got = got + 1 end
         end
         pipe:close()
-        if got == 0 then return nil, other .. " is not installed (or printed nothing): not compared" end
+        if got == 0 then return nil end
         local bag, n = T.bag(), 0
         for _, name in ipairs(T.FINGERPRINT) do
             for _, prof in ipairs(L.PROFS) do
@@ -232,15 +236,32 @@ return function(T)
                 local t = theirs[e.label]
                 n = n + 1
                 if not t then
-                    bag:add("%s: %s printed no line for it", e.label, other)
+                    bag:add("%s: %s printed no line for it", e.label, who)
                 elseif not e.route then
                     bag:add("%s: %s", e.label, tostring(e.err))
                 elseif t.hash ~= L.hash(L.fullSig(e.route)) then
                     local mine, his = firstDifference(L.shape(e.route), t.shape)
-                    bag:add("%s: here '%s', %s '%s'", e.label, mine, other, his)
+                    bag:add("%s: here '%s', %s '%s'", e.label, mine, who, his)
                 end
             end
         end
+        return bag, n
+    end
+
+    test("inv.same.process", "The same inputs give the same route in another run of the same interpreter (nothing decided by a hash seed or an address)",
+        "any solver", function()
+        -- the command this interpreter was started as; LuaJIT 2.1 seeds its string hash anew in every process
+        local me = (arg and arg[-1]) or (type(jit) == "table" and "luajit" or "lua5.1")
+        local bag, n = againstProcess(me, "a second run")
+        if not bag then return nil, "cannot run " .. tostring(me) .. " a second time: not compared" end
+        return bag:result(("%d routes identical in two runs of %s"):format(n, T.interpreter))
+    end, { slow = true })
+
+    test("inv.same.interp", "Lua 5.1 and LuaJIT plan the same routes (nothing decided by the order a table is walked in)",
+        "any solver", function()
+        local other = type(jit) == "table" and "lua5.1" or "luajit"
+        local bag, n = againstProcess(other, other)
+        if not bag then return nil, other .. " is not installed (or printed nothing): not compared" end
         return bag:result(("%d routes identical under %s and %s"):format(n, T.interpreter, other))
     end, { slow = true })
 

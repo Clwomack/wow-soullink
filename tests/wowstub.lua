@@ -8,6 +8,12 @@
 --     C:slash("/pi route")
 --     local C2 = C:reload()    -- PLAYER_LOGOUT, saved variables written and read back, a fresh Lua state
 --
+-- and, to act as the player and the game: C:fire(event, ...), C:frame(), C:runUntil(done), C:give / C:loot,
+-- C:skillUp, C:learn, C:craft, C:setMarket, C:click, C:hover, C:hoverAll, C:clickAll, C:menuAll, C:popup,
+-- C:texts(frame), and in tests/wowstub_api.lua C:openProfession / closeProfession, C:openTrainer,
+-- C:openMerchant, C:openAuctionHouse, C:openBank. C:call(label, fn, ...) is for calling the addon's own
+-- functions from a test: errors are recorded, not thrown.
+--
 -- tests/smoke.lua is the full run. The widget half (CreateFrame and everything on a frame) is
 -- tests/wowstub_widgets.lua; this file is the client around it: the global environment, the virtual clock,
 -- events, saved variables, and the game API the addon calls.
@@ -19,8 +25,13 @@
 --     and is listed in C.undefined with the first place that read it; a global the addon CREATES is listed
 --     in C.created. Both are in the smoke report.
 --   * A virtual clock. GetTime, time and GetServerTime move only when the test says so (C:frame, C:advance),
---     C_Timer callbacks and OnUpdate handlers run inside those frames. debugprofilestop alone is real CPU
---     time, because the addon uses it to give the planner 6 ms a frame and that has to mean something.
+--     C_Timer callbacks and OnUpdate handlers run inside those frames.
+--   * A work clock for debugprofilestop, which the addon uses to give the planner 6 ms of each frame. Real
+--     CPU time there would make the number of frames a route takes depend on how busy this machine is. So
+--     under lua5.1 the stub counts Lua VM instructions (a count hook, see WORK below) and debugprofilestop
+--     is that count at VM_PER_MS instructions a millisecond: the same every run, and still proportional to
+--     the work really done. cfg.sliceClock = "real" puts CPU time back; a number makes every call that many
+--     ms later than the one before (the default under luajit, where the hook does not see compiled code).
 --   * Errors are never lost. A script, event handler or timer that throws is caught as the client would,
 --     and kept with its traceback in C.errors. The addon's own pcall is wrapped too: what it swallows is in
 --     C.swallowed, traceback included (see Stub.new, opt.tracePcall).
@@ -37,6 +48,15 @@
 --   coldItemCache = true: an item's name is nil the first time it is asked for and arrives two frames
 --                 later with GET_ITEM_INFO_RECEIVED, as on a first login
 --   saved       = the saved variables to start from (C:reload passes its own)
+--   sliceClock  = what debugprofilestop is: "vm" (the default), "real", or milliseconds per call
+--   root        = the addon's folder (default: $PI_ROOT, else ProjectIncome beside tests/)
+--   afterFile   = function(C, "Core/Solver.lua") called after each file of the toc has run
+--
+-- WHAT IT MEASURES
+--   C.counts[method]   calls of each widget method (CreateFrame: the addon's calls only), C.api[name] calls
+--                      of each game API function, C.stats timers / frames / events, C.frames every frame made
+--   Stub.work()        Lua VM instructions run so far (WORK below); C.peakWork the largest single burst
+--   C.errors, C.swallowed, C.undefined, C.created, C.unknown    what went wrong or looks wrong (above)
 --
 -- None of the API below was checked against the Forever client (it cannot run here). Return shapes follow
 -- how the addon reads them and the retail / Classic documentation; where the addon's own comments say how
@@ -56,6 +76,54 @@ local real = { pcall = pcall, xpcall = xpcall, error = error, type = type, tostr
                traceback = debug.traceback, getinfo = debug.getinfo, setfenv = setfenv, getfenv = getfenv,
                loadstring = loadstring, date = os.date }
 
+-- WORK: how much Lua ran, in VM instructions. A count hook adds STEP every STEP instructions. A hook
+-- belongs to one thread: lua5.1 gives a new coroutine the C side of it but not the Lua function, so the
+-- addon's coroutine.create / coroutine.wrap set it again on what they make (buildEnvironment) - the
+-- background planner is a coroutine, and without that its work would not be counted at all. Each thread
+-- keeps its own remainder, so the total is right to within STEP per thread.
+-- It is the one cost figure here that does not depend on the machine or on what else it is doing: the
+-- same script gives the same number every run. C functions (string.format, table.sort's own work) count
+-- as the one instruction that called them. Under luajit compiled code never reaches the hook: no figure.
+local work = { n = 0, on = false }
+local STEP = 1000
+-- What debugprofilestop calls a millisecond. Measured on the machine this was written on: lua5.1 runs
+-- the solver at 140,000 to 160,000 instructions per ms of os.clock, and the window code (mostly calls
+-- into the stub) at about 60,000. The planner's slices are solver work, so: 150,000. tests/smoke.lua
+-- prints the rate of each run; a gaming PC will not be far off, and WoW's Lua is the same VM.
+local VM_PER_MS = 150000
+local function tick() work.n = work.n + STEP end
+local hook, hookMask = tick, ""
+if not jit and debug.sethook then
+    debug.sethook(hook, hookMask, STEP)
+    work.on = true
+end
+
+--- Stub.coverage(): from here on, remember every Lua function that gets called, by file and the line it
+--- is defined on: Stub.called["@path/File.lua"][line] = true. Slow (a hook on every call); lua5.1 only.
+--- tests/smoke.lua --coverage turns it into "these functions of the addon never ran".
+function Stub.coverage()
+    if not work.on then return false end
+    Stub.called = Stub.called or {}
+    local called, getinfo, seen = Stub.called, debug.getinfo, setmetatable({}, { __mode = "k" })
+    hook = function(event)
+        if event == "count" then work.n = work.n + STEP return end
+        local f = getinfo(2, "f").func
+        if seen[f] then return end
+        seen[f] = true
+        local info = getinfo(2, "S")
+        if info.what ~= "Lua" then return end
+        local file = called[info.source]
+        if not file then file = {}; called[info.source] = file end
+        file[info.linedefined] = true
+    end
+    hookMask = "c"
+    debug.sethook(hook, hookMask, STEP)
+    return true
+end
+--- VM instructions run so far (nil when they cannot be counted: luajit).
+function Stub.work() return work.on and work.n or nil end
+Stub.VM_PER_MS = VM_PER_MS
+
 local DEFAULTS = {
     addon = "ProjectIncome",
     root = os.getenv("PI_ROOT") or (REPO .. "ProjectIncome"),   -- the addon's folder
@@ -72,6 +140,7 @@ local DEFAULTS = {
     zone = "Stormwind City", subzone = "Trade District", map = 1453,
     coldItemCache = false,
     tracePcall = true,
+    sliceClock = nil,                                      -- "vm" | "real" | ms per call; nil = "vm", or 0.25 under luajit
     echo = false,                                          -- print the chat frame to stdout as it happens
 }
 
@@ -165,6 +234,33 @@ function Stub.serialize(name, value)
     return table.concat(out)
 end
 
+-- Is what was read back what was there? (What a saved-variables file cannot hold - functions, frames,
+-- nan, a table inside itself - is not expected back.) Returns true, or false and the first path that differs.
+local function sameSaved(live, parsed, path, seen)
+    local t = type(live)
+    if t == "table" then
+        if seen[live] then return true end
+        if type(parsed) ~= "table" then return false, path end
+        seen[live] = true
+        for k, v in pairs(live) do
+            local kt, vt = type(k), type(v)
+            if (kt == "number" or kt == "string" or kt == "boolean")
+                and (vt == "number" or vt == "string" or vt == "boolean" or vt == "table") then
+                local ok, where = sameSaved(v, parsed[k], path .. "[" .. tostring(k) .. "]", seen)
+                if not ok then seen[live] = nil return false, where end
+            end
+        end
+        for k in pairs(parsed) do
+            if live[k] == nil then seen[live] = nil return false, path .. "[" .. tostring(k) .. "] (not in the original)" end
+        end
+        seen[live] = nil
+        return true
+    elseif t == "number" and (live ~= live or live == math.huge or live == -math.huge) then
+        return parsed == nil, path
+    end
+    return live == parsed, path
+end
+
 local function parseToc(root, addon)
     local toc = { files = {}, meta = {}, saved = {}, savedPerChar = {} }
     local path = root .. "/" .. addon .. ".toc"
@@ -242,6 +338,7 @@ function Stub.new(cfg)
     C.cfg = opt
 
     C.counts, C.unknown = {}, {}            -- widget method calls by name; methods the stub did not know
+    C.unknownWhere = {}                     -- ...and the first place that called each
     C.api = {}                              -- game API calls by name
     C.errors, C.swallowed = {}, {}          -- uncaught errors; errors the addon's own pcall caught
     C.undefined, C.created = {}, {}         -- globals read while nil; globals the addon created
@@ -263,6 +360,7 @@ function Stub.new(cfg)
                 itemsLoaded = {}, cooldowns = {} }
     C.saved = opt.saved or { account = {}, char = {} }
     C.session = (opt.session or 0) + 1
+    C.burstDepth, C.peakWork, C.sliceTicks = 0, 0, 0
 
     -- the character: a private copy, so one configuration can start several clients
     C.char = {
@@ -303,6 +401,49 @@ function Client:safecall(label, fn, ...)
     return ok
 end
 
+-- A burst is one uninterrupted piece of work the client asked of the addon: a rendered frame (its timers
+-- and OnUpdates), an event going round its handlers, a slash command, a click. What a player feels as a
+-- hitch is the longest of them, so the largest (in VM instructions) is kept in C.peakWork; a test sets
+-- it to 0 where it wants to start looking. Nested calls belong to the burst that is already open.
+function Client:burst(fn, ...)
+    local C = self
+    if C.burstDepth > 0 then return fn(...) end
+    C.burstDepth = 1
+    local w0 = work.n
+    local res = { real.pcall(fn, ...) }
+    C.burstDepth = 0
+    local spent = work.n - w0
+    if spent > C.peakWork then C.peakWork, C.peakWhere = spent, C.burstLabel end
+    if not res[1] then error(res[2], 0) end
+    return unpack(res, 2, table.maxn(res))
+end
+
+--- Run fn without its widget calls being counted: for what the stub builds in Blizzard's place (the
+--- profession window, a popup). Returns what fn returns.
+function Client:quiet(fn, ...)
+    local counts = self.counts
+    local saved = {}
+    for k, v in pairs(counts) do saved[k] = v end
+    local res = { real.pcall(fn, ...) }
+    for k in pairs(counts) do counts[k] = saved[k] end
+    if not res[1] then error(res[2], 0) end
+    return unpack(res, 2, table.maxn(res))
+end
+
+--- Call into the addon the way the client would (smoke.lua's own SW.Something() calls go through this):
+--- one burst, an error recorded and not thrown. Returns ok, then what fn returned.
+function Client:call(label, fn, ...)
+    local C = self
+    local n = select("#", ...)
+    local args = { ... }
+    local out
+    local ok = C:burst(function()
+        return C:safecall(label, function() out = { fn(unpack(args, 1, n)) } end)
+    end)
+    if not ok or not out then return false end
+    return true, unpack(out, 1, table.maxn(out))
+end
+
 -- ---------------------------------------------------------------------------
 -- The global environment
 -- ---------------------------------------------------------------------------
@@ -321,6 +462,22 @@ function Client:buildEnvironment()
     for k, v in pairs(table) do G.table[k] = v end
     for k, v in pairs(math) do G.math[k] = v end
     for k, v in pairs(coroutine) do G.coroutine[k] = v end
+    if work.on then                         -- count the work done inside coroutines too (see WORK)
+        local create, sethook = coroutine.create, debug.sethook
+        G.coroutine.create = function(f)
+            local co = create(f)
+            sethook(co, hook, hookMask, STEP)
+            return co
+        end
+        G.coroutine.wrap = function(f)
+            local co = G.coroutine.create(f)
+            return function(...)
+                local res = { coroutine.resume(co, ...) }
+                if not res[1] then error(res[2], 2) end
+                return unpack(res, 2, table.maxn(res))
+            end
+        end
+    end
     -- `("x"):rep(3)` goes through the real string metatable, which is the real string table: fine, they
     -- hold the same functions. WoW's additions are put on both.
     local function strtrim(s, chars)
@@ -494,7 +651,15 @@ function Client:buildEnvironment()
     G.forceinsecure = function() end
     G.debugstack = function(start) return real.traceback("", (tonumber(start) or 1) + 1) end
     G.debuglocals = function() return "" end
-    G.debugprofilestop = function() return real.clock() * 1000 end
+    local slice = C.cfg.sliceClock
+    if slice == nil or (slice == "vm" and not work.on) then slice = work.on and "vm" or 0.25 end
+    C.sliceClock = slice
+    G.debugprofilestop = function()
+        if slice == "vm" then return work.n / VM_PER_MS end
+        if slice == "real" then return real.clock() * 1000 end
+        C.sliceTicks = C.sliceTicks + 1
+        return C.sliceTicks * slice
+    end
     G.debugprofilestart = function() end
     G.hooksecurefunc = function(a, b, c)
         local tbl, name, hook = G, a, b
@@ -566,6 +731,8 @@ function installEvents(C)
         s.events = s.events or {}
         if s.events[event] then return false end
         s.events[event] = units or true
+        s.everRegistered = s.everRegistered or {}
+        s.everRegistered[event] = true
         local list = C.events[event]
         if not list then list = {}; C.events[event] = list end
         list[#list + 1] = frame
@@ -596,6 +763,7 @@ end
 --- Fire a game event at every frame registered for it, in registration order.
 function Client:fire(event, ...)
     local C = self
+    if C.burstDepth == 0 then return C:burst(C.fire, C, event, ...) end
     C.fired[event] = (C.fired[event] or 0) + 1
     C.stats.eventsFired = C.stats.eventsFired + 1
     local n = 0
@@ -645,7 +813,9 @@ end
 --- visible frame. A timer made during this frame waits for the next one, as C_Timer.After(0) does.
 function Client:frame(dt)
     local C = self
+    if C.burstDepth == 0 then return C:burst(C.frame, C, dt) end
     dt = dt or (1 / 60)
+    if C.beforeFrame then C.beforeFrame(C) end          -- a test's look at the addon as the frame starts
     C.now = C.now + dt
     C.frameNo = (C.frameNo or 0) + 1
     C.stats.frames = C.stats.frames + 1
@@ -837,7 +1007,10 @@ function Client:skillUp(id, points)
     end
     C:fire("CHAT_MSG_SKILL", ("Your skill in %s has increased to %d."):format(p.name, p.rank))
     C:fire("SKILL_LINES_CHANGED")
-    if C.state.trade == id then C:fire("TRADE_SKILL_LIST_UPDATE") end
+    if C.state.trade == id then
+        C:burst(C.fillRecipeList, C)          -- the colours changed: Blizzard fills its list again
+        C:fire("TRADE_SKILL_LIST_UPDATE")
+    end
     return p.rank
 end
 
@@ -849,7 +1022,10 @@ function Client:learn(spell)
     if not p then error("wowstub: no profession for recipe " .. tostring(spell)) end
     p.known[spell] = true
     C:fire("NEW_RECIPE_LEARNED", spell)
-    if C.state.trade == e.prof then C:fire("TRADE_SKILL_LIST_UPDATE") end
+    if C.state.trade == e.prof then
+        C:burst(C.fillRecipeList, C)
+        C:fire("TRADE_SKILL_LIST_UPDATE")
+    end
 end
 
 --- Craft a recipe `count` times: the reagents go, the product arrives, each cast is announced. `skill`
@@ -914,13 +1090,13 @@ function Client:loadAddon()
     C.addonLoading = true
     for _, rel in ipairs(C.toc.files) do
         local path = C.cfg.root .. "/" .. rel
+        local t0 = real.clock()                 -- compiling the file is part of what loading it costs
         local chunk, err = loadfile(path)
         if not chunk then
             C.errors[#C.errors + 1] = { message = tostring(err), traceback = tostring(err), where = "load " .. rel,
                                         phase = C.phase }
         else
             setfenv(chunk, C.G)
-            local t0 = real.clock()
             C:safecall("load " .. rel, chunk, C.cfg.addon, ns)
             C.loadTimes[#C.loadTimes + 1] = { file = rel, ms = (real.clock() - t0) * 1000 }
         end
@@ -948,6 +1124,7 @@ function Client:login(reloading)
     C:fire("ADDON_LOADED", C.cfg.addon)
     C:fire("VARIABLES_LOADED")
     C:fire("SPELLS_CHANGED")
+    C.loggedIn = true
     C:fire("PLAYER_LOGIN")
     C:fire("PLAYER_ENTERING_WORLD", not reloading, reloading and true or false)
     C:frame()
@@ -986,6 +1163,16 @@ function Client:reload(changes)
     end
     local saved = { account = parse(account), char = copy(C.saved.char) }
     saved.char[C.char.name .. "-" .. C.char.realm] = parse(char)
+    -- the text round trip must not lose anything: compare what the addon had with what the next session gets
+    local intact, where = true, nil
+    for _, name in ipairs(C.toc.saved) do
+        local ok, at = sameSaved(rawget(C.G, name), saved.account[name], name, {})
+        if not ok and intact then intact, where = false, at end
+    end
+    for _, name in ipairs(C.toc.savedPerChar) do
+        local ok, at = sameSaved(rawget(C.G, name), saved.char[C.char.name .. "-" .. C.char.realm][name], name, {})
+        if not ok and intact then intact, where = false, at end
+    end
     local cfg = {}
     for k, v in pairs(C.cfg) do cfg[k] = v end
     cfg.saved, cfg.session = saved, C.session
@@ -1000,12 +1187,14 @@ function Client:reload(changes)
     for k, v in pairs(changes or {}) do cfg[k] = v end
     local C2 = Stub.new(cfg)
     C2.savedBytes = { account = #account, char = #char }
+    C2.savedIntact, C2.savedDiff = intact, where
     return C2
 end
 
 --- Type a slash command: "/pi route".
 function Client:slash(text)
     local C = self
+    if C.burstDepth == 0 then return C:burst(C.slash, C, text) end
     local cmd, rest = text:match("^(/%S+)%s*(.-)$")
     if not cmd then error("wowstub: not a slash command: " .. tostring(text)) end
     cmd = cmd:lower()
@@ -1030,16 +1219,78 @@ end
 -- The mouse
 -- ---------------------------------------------------------------------------
 function Client:click(frame, button)
-    self:safecall("click", function() frame:Click(button or "LeftButton") end)
+    local C = self
+    return C:burst(function() return C:safecall("click", function() frame:Click(button or "LeftButton") end) end)
 end
 
 function Client:hover(frame)
     local C = self
+    if C.burstDepth == 0 then return C:burst(C.hover, C, frame) end
     local s = frame.__s
     C.mouseFocus = frame
     if s.scripts.OnEnter then C:safecall("OnEnter", s.scripts.OnEnter, frame, true) end
     if s.scripts.OnLeave then C:safecall("OnLeave", s.scripts.OnLeave, frame, true) end
     C.mouseFocus = nil
+end
+
+--- Use the mouse on everything visible under root: a left and a right click on each button that has an
+--- OnClick (enabled ones), mouse down / up on frames with those scripts, the wheel on what scrolls. A
+--- click may close or redraw the window, so every target is checked again just before its turn;
+--- between(frame) runs after each (a test settles the clock there). Returns clicks made, targets seen.
+function Client:clickAll(root, between)
+    local C = self
+    local targets = {}
+    for _, f in ipairs(C:visibleFrames(root)) do
+        local sc = f.__s.scripts
+        if sc.OnClick or sc.OnMouseDown or sc.OnMouseUp or sc.OnMouseWheel then targets[#targets + 1] = f end
+    end
+    local done = 0
+    for _, f in ipairs(targets) do
+        local sc = f.__s.scripts
+        for _, button in ipairs({ "LeftButton", "RightButton" }) do
+            if f:IsVisible() then
+                if sc.OnClick and f.Click and not f.__s.disabled then
+                    C:click(f, button)
+                    done = done + 1
+                elseif sc.OnMouseDown or sc.OnMouseUp then
+                    C:burst(function()
+                        if sc.OnMouseDown then C:safecall("OnMouseDown", sc.OnMouseDown, f, button) end
+                        if sc.OnMouseUp then C:safecall("OnMouseUp", sc.OnMouseUp, f, button, true) end
+                    end)
+                    done = done + 1
+                end
+                if between then between(f) end
+            end
+        end
+        if sc.OnMouseWheel and f:IsVisible() then
+            C:burst(function()
+                C:safecall("OnMouseWheel", sc.OnMouseWheel, f, -1)
+                C:safecall("OnMouseWheel", sc.OnMouseWheel, f, 1)
+            end)
+            done = done + 1
+            if between then between(f) end
+        end
+    end
+    return done, #targets
+end
+
+--- Press every entry of every context menu opened since `from` (an index into C.menus), submenus too,
+--- and ask each checkbox and radio whether it is selected. Returns how many entries were pressed.
+function Client:menuAll(from)
+    local C = self
+    local n = 0
+    local function walk(items)
+        for _, e in ipairs(items) do
+            if e.isSelected then C:safecall("menu isSelected", e.isSelected, e.data) end
+            if e.onClick then
+                n = n + 1
+                C:burst(function() return C:safecall("menu " .. tostring(e.text), e.onClick, e.data) end)
+            end
+            if e.children then walk(e.children) end
+        end
+    end
+    for i = (from or 0) + 1, #C.menus do walk(C.menus[i].items) end
+    return n
 end
 
 --- Every frame below `root` (root included) that is visible, depth first.
@@ -1079,7 +1330,7 @@ function Client:counters()
     local C = self
     local c = C.counts
     return {
-        clock = real.clock(),
+        clock = real.clock(), work = work.on and work.n or nil,
         frames = c.CreateFrame or 0,
         textures = (c.CreateTexture or 0) + (c.CreateMaskTexture or 0) + (c.CreateLine or 0),
         fontStrings = c.CreateFontString or 0,

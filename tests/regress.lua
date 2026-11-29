@@ -9,18 +9,22 @@
 --     --only <text>    only the tests whose id contains <text> (plain text; may be repeated)
 --     --quick          leave out the slow tests
 --     --strict         count the known failures of 1.5.3 as failures
+--     --baseline       judge the solver as if it were the shipped 1.5.3, whatever its text (see KNOWN)
 --     --list           list the tests and exit
---     --fingerprint    print one line per route of the fingerprint set and exit (the cross-interpreter
---                      test runs the other interpreter with this)
+--     --fingerprint    print one line per route of the fingerprint set and exit (the tests that compare
+--                      two processes run the suite with this)
 -- Output: one line per test - PASS, FAIL (with the evidence), KNOWN (fails the way 1.5.3 does: see the
--- KNOWN table below) or SKIP - then a summary. Exit status 1 when a test fails that is not a known failure
--- of 1.5.3, or a known one got worse; 2 when the suite could not start; else 0.
+-- KNOWN table below) or SKIP (the fixture's prices do not create the situation; it says why) - then a
+-- summary. Exit status 1 when a test fails that is not a known failure of 1.5.3, a known one got worse,
+-- or one that was fixed since fails again; 2 when the suite could not start; else 0.
 --
 -- The tests live in tests/regress_invariants.lua (any route, any solver), tests/regress_claims.lua (the
 -- CHANGELOG's claims on the real prices in tests/prices/) and tests/regress_synth.lua (claims that need a
 -- particular price situation, built from a few made-up recipes). Helpers: tests/regress_lib.lua.
 -- The fixture's prices are not the author's prices of the day a claim was written, so a test asserts the
 -- PROPERTY ("no step below the skill its recipe needs"), never a route copied from the changelog.
+-- The suite has a test of its own, tests/regress_mutants.lua: 1.5.3 with one documented fix taken out
+-- again, some fifty times over, and the suite has to go red on each.
 
 local DIR = (arg and arg[0] or "tests/regress.lua"):match("^(.*)[/\\][^/\\]*$") or "."
 
@@ -28,20 +32,27 @@ local DIR = (arg and arg[0] or "tests/regress.lua"):match("^(.*)[/\\][^/\\]*$") 
 -- KNOWN FAILURES OF 1.5.3. Each is a FINDING: something the shipped solver does that its own changelog or
 -- comments say it does not (or that no route should). A test listed here prints KNOWN instead of FAIL and
 -- does not fail the run - unless it finds more violations than `atMost` (the most 1.5.3 shows, under
--- lua5.1 or LuaJIT), which is a regression on top of the finding. When a fix lands the line reads
--- "PASS (was a known failure of 1.5.3)": delete the entry then, so the test guards the fix.
+-- lua5.1 or LuaJIT), which is a regression on top of the finding.
 -- `evidence` is what the shipped 1.5.3 printed (PI_ROOT = the untouched copy, tests/prices/latest.lua).
 -- `cause` is where in Core/Solver.lua the reviewer traced it to (a pointer for the fix, not part of the test).
+-- `fixed` marks a finding the working tree has since fixed (the date it first passed here, under lua5.1 and
+-- LuaJIT). The entry stays, because the shipped 1.5.3 still fails it - but on any other solver the test must
+-- now pass: failing there is a REGRESSION and fails the run. The suite tells the two apart by the text of
+-- Core/Solver.lua (SHIPPED_SOLVER below; --baseline says "judge this one as 1.5.3", for a patched copy of it).
+-- When a fix lands for an entry that has no `fixed` yet, its line reads "PASS (a known failure of 1.5.3
+-- that passes here ...)": add `fixed` then, so the test guards the fix.
+-- `sometimes` says when 1.5.3 fails a test only now and then (a passing run on 1.5.3 is then no surprise).
+local SHIPPED_SOLVER = { hash = "430736a4", bytes = 105359 }   -- 1.5.3's Core/Solver.lua, carriage returns left out
 local KNOWN = {
-    ["inv.crafts"] = { atMost = 1,
+    ["inv.crafts"] = { atMost = 1, fixed = "2026-11-29",
         why = "a make-first step claims more skill than its crafts can give",
         evidence = "Engineering plain 1-300: '240-260 Dense Blasting Powder x15' - 15 crafts cannot give 20 points; the next step starts at 260",
         cause = "SolveMadeFirst: `fresh.to = st.to` keeps the range of an earlier, larger count after the count settled lower" },
-    ["inv.listed"] = { atMost = 8,
+    ["inv.listed"] = { atMost = 8, fixed = "2026-11-29",
         why = "a step lists an intermediate at a 'craft' price: not bought, not made by any step, its crafts and materials off the route",
         evidence = "Tailoring game 150-300: '150-180 Black Silk Pack' lists Bolt of Silk Cloth x170 at 800c 'craft' (auction 855c). 4 lines in 128 routes under lua5.1, 4-7 under LuaJIT",
         cause = "SolveOnce: a recipe priced with its part 'made' ties with its make-your-own twin once the part gives no skill, and either may win; the pricer's 'craft' source reaches the list" },
-    ["inv.prereqs"] = { atMost = 4,
+    ["inv.prereqs"] = { atMost = 4, fixed = "2026-11-29",
         why = "a make-first step that needs a tool comes before the route says to get the tool",
         evidence = "Engineering game 150-300: '150-157 Gold Power Core' (made first; needs Blacksmith Hammer and Arclight Spanner) - both are listed at '170-175 Gyrochronatom'",
         cause = "MakeAllStep returns prereqs = {}; tools are added in SolveOnce, before the make-first step exists" },
@@ -49,17 +60,17 @@ local KNOWN = {
         why = "an intermediate is made on the way 5-10 points before the planner's own estimate says a trainer teaches it",
         evidence = "Tailoring plain 1-300: '195-205 Runecloth Belt' makes Bolt of Runecloth from 195; estimate 205, fallback 180. 7 steps in 128 routes",
         cause = "SolveOnce MAKE YOUR OWN: `learn = m.first`, the LOWER (fallback) estimate, is what baseCost checks in both passes" },
-    ["inv.luck"] = { atMost = 1,
+    ["inv.luck"] = { atMost = 1, fixed = "2026-11-29",
         why = "'Bad' luck misses its promise and the counts balloon: the z search runs into its cap",
         evidence = "Leatherworking game, Bad: the list lasts in 0.7825 of runs (promised 0.90) at z = 9.28 - 674 crafts / 128.72g against Average's 405 / 78.73g",
         cause = "ListLuck: '100-125 Hillman's Belt' is a sure step (no variance, so z adds nothing to it) right after the make-first '80-100 Cured Medium Hide', "
             .. "which falls short of 100 in some runs; the Belt then needs up to 4 more Elixir of Wisdom than planned whatever z is, and z climbs to lo + 8" },
-    ["inv.same.interp"] = { atMost = 6,
+    ["inv.same.interp"] = { atMost = 6, fixed = "2026-11-29",
         why = "exact ties are settled by the order a table happens to be walked in: Lua 5.1 and LuaJIT disagree, and LuaJIT disagrees with itself from run to run",
         evidence = "Tailoring game none 1-300: lua5.1 '195-210 Dreamweave Gloves', LuaJIT 'Mageweave Bag'; Engineering game none: 'Green Tinted Goggles' / 'Explosive Sheep'; "
             .. "Leatherworking and Tailoring game 150-300 flip between LuaJIT runs. 2-4 of 40 routes",
         cause = "SolveOnce: `for _, g in pairs(groups)` (string keys) orders the candidates; the forward walk's `for ci, v in pairs(row)` takes the first of equals" },
-    ["inv.same.order"] = { atMost = 3,
+    ["inv.same.order"] = { atMost = 3, fixed = "2026-11-29",
         why = "the route depends on the order the recipes are listed in the data",
         evidence = "recipes shuffled: Blacksmithing 31 of 299 points differ ('1-25 Rough Sharpening Stone' / 'Rough Weightstone', same cost); "
             .. "Cooking 25 points ('50-75 Longjaw Mud Snapper' / 'Rainbow Fin Albacore', 3.54g / 3.52g)",
@@ -79,11 +90,11 @@ local KNOWN = {
         why = "holding the cloth keeps the bolts step, but a 3-copper move still rewrites the route around it: the list wants six times the cloth just bought",
         evidence = "Tailoring 1-150: the list said 80 Linen Cloth (bolts x40); bought, and bolts 3c cheaper, it says 506 (bolts x253) - 426 more to buy",
         cause = "the remembered route does not hold a make-first step's ranks (Plan.Previous, unlocked), so those ranks are planned afresh; `keep[item]` then makes every bolt the new route uses" },
-    ["c153.luck.cost"] = { atMost = 1,
+    ["c153.luck.cost"] = { atMost = 1, fixed = "2026-11-29",
         why = "'Bad' luck buys 73% more crafts than expected for Leatherworking (the z cap, see inv.luck)",
         evidence = "Leatherworking Bad: 674 crafts, 73% over the 389 expected (z 9.28)",
         cause = "see inv.luck" },
-    ["c153.luck.recipes"] = { atMost = 4,
+    ["c153.luck.recipes"] = { atMost = 4, fixed = "2026-11-29",
         why = "the luck setting moves step boundaries, not only counts",
         evidence = "Leatherworking: Good differs from Average on 12 of 299 points, Bad on 1; Engineering: Good 3, Bad 2 ('150-154 / 150-157 / 150-159 Gold Power Core')",
         cause = "SolveOnce counts crafts with the per-step luck z (LuckCrafts) before SolveMadeFirst; those counts are the Demand that sizes each make-first step and the skill it reaches" },
@@ -101,10 +112,28 @@ local KNOWN = {
         why = "on the real hourly prices the remembered route still changes 7% of skill points an hour (Tailoring 17%)",
         evidence = "last 9 snapshots: 6.9% overall, Tailoring 17.1% (worst hour 124 of 299 points). All 23 snapshots: 7.1% overall, Tailoring 16.8%, Cooking 9.3%, Leatherworking 8.9%",
         cause = "see c150.stable.few" },
-    ["s.cooldown.priced"] = { atMost = 2,
+    ["s.cooldown.priced"] = { atMost = 2, fixed = "2026-11-29",
         why = "a known cooldown recipe still prices its product as made at will: 256 Mooncloth at the price of their Felcloth",
         evidence = "Tailoring, every recipe known, Felcloth 1c: '245-270 Mooncloth Leggings' takes Mooncloth x100 and '270-300 Mooncloth Vest' x156 at 2c 'craft' (auction 54g 99s 99c each)",
         cause = "NewPricer: `makers` takes any usable recipe, COOLDOWN ones included" },
+    ["inv.same.process"] = { atMost = 6, sometimes = "under LuaJIT, in some runs (Lua 5.1 walks its tables the same way every run)", fixed = "2026-11-29",
+        why = "under LuaJIT the same inputs give another route from one run to the next",
+        evidence = "3 runs of `luajit tests/regress.lua --fingerprint` on 1.5.3: run 1 and run 2 differ in 2 of 40 routes (Leatherworking and Tailoring game 150-300)",
+        cause = "see inv.same.interp: LuaJIT 2.1 seeds its string hash per process, and `pairs(groups)` (string keys) settles exact ties" },
+    ["syn.switch.whole"] = { atMost = 1,
+        why = "a recipe a fortieth of the price is entered for one point and left while it still gives a sure point",
+        evidence = "A 20s, B 50c makeable at 105 and 106 only: '100-105 A x5; 105-106 B x1; 106-110 A x4' - 19s50c dearer than making B twice, with the same steps and crafts",
+        cause = "SolveOnce: the switch penalty is 3 x bestStep at the rank of the switch, so leaving B at 106 (3 x 150) is 'cheaper' than leaving it at 107 (3 x 2100) - see syn.unpriced.last" },
+    ["syn.first.reach"] = { atMost = 1, fixed = "2026-11-29",
+        why = "a make-first step claims more skill than its crafts can give (inv.crafts, with two recipes)",
+        evidence = "bolt 19s at auction, 20s of X to make, USER takes one: '100-116 BOLT x14 (made first); 116-130 USER x14' - 14 crafts cannot give 16 points",
+        cause = "see inv.crafts" },
+    ["syn.first.undone"] = { atMost = 1,
+        why = "deciding against 'make them first' leaves a dearer, longer route than the one the planner started from",
+        evidence = "BOLT orange to 120 (20c of X; 25c at auction), USER takes one, skill 100-130: Solver.SolveOnce plans '100-130 USER x16 (makes its own)' for 3s20c and 32 crafts; "
+            .. "Solver.Solve returns '100-130 BOLT x34' for 6s80c and 34 crafts",
+        cause = "SolveMadeFirst: the rest is planned with opts.madeFirst set (USER may not make its own bolt, and a made bolt still weighs a craft), so it prefers BOLT for skill; "
+            .. "the need settles at 0, no step is made first - and what is returned is that rest, planned from the start with madeFirst still set, not `route`" },
     ["syn.unpriced.last"] = { atMost = 1,
         why = "a recipe that cannot be priced takes a rank from a priced, orange one",
         evidence = "'1-29 P1 x28; 29-40 U x11; 40-60 P3': rank 29 is made with U (unlisted material) where P1 is orange at 50c",
@@ -113,7 +142,7 @@ local KNOWN = {
         why = "a part a copper cheaper to make than to buy is priced as made and charged a silver of time each: the recipe that uses it is priced out",
         evidence = "X: 10c made, 11c at auction. Route '100-110 B x10' for 3400c; A with bought X is 440c (and with X at 9c the route is A for 360c)",
         cause = "NewPricer picks 'craft' over 'ah' on gold alone; craftCost then adds the part's crafts to the weight (planWeight) - CRAFT_TIME is not in the pricer's comparison" },
-    ["syn.markup.group"] = { atMost = 1,
+    ["syn.markup.group"] = { atMost = 1, fixed = "2026-11-29",
         why = "between two interchangeable recipes the unlearned one wins by a copper: no margin for the trip to a trainer",
         evidence = "the character knows KNOWN (100c a craft); the route is '100-110 NEW x10' (99c a craft, still to learn)",
         cause = "SolveOnce grouping keeps the cheaper by `c.score` (weight without the markup) before UNLEARNED_MARKUP is ever applied" },
@@ -128,6 +157,7 @@ do
         if a == "-v" or a == "--verbose" then opt.verbose = true
         elseif a == "--quick" then opt.quick = true
         elseif a == "--strict" then opt.strict = true
+        elseif a == "--baseline" then opt.baseline = true
         elseif a == "--list" then opt.list = true
         elseif a == "--fingerprint" then opt.fingerprint = true
         elseif a == "--only" then i = i + 1 opt.only[#opt.only + 1] = arg[i]
@@ -159,6 +189,16 @@ local H = L.H
 
 local T = { L = L, H = H, DIR = DIR, opt = opt, KNOWN = KNOWN }
 T.interpreter = (type(jit) == "table" and jit.version) or _VERSION
+-- Is the solver under test the shipped 1.5.3? By its text, line endings aside (the shipped file has CRLF,
+-- a checkout may not).
+do
+    local fh = assert(io.open(H.ROOT .. "/Core/Solver.lua", "rb"))
+    local src = fh:read("*a"):gsub("\r", "")
+    fh:close()
+    T.shipped = opt.baseline or (#src == SHIPPED_SOLVER.bytes and L.hash(src) == SHIPPED_SOLVER.hash)
+    T.solverName = opt.baseline and "judged as the shipped 1.5.3 (--baseline)"
+        or (T.shipped and "the shipped 1.5.3" or "not the shipped 1.5.3: its fixed findings must stay fixed")
+end
 T.market = assert(H.loadPrices(DIR .. "/prices/latest.lua"), "no tests/prices/latest.lua")
 T.minPrices = assert(H.loadPrices(DIR .. "/prices/latest_min.lua"), "no tests/prices/latest_min.lua")
 function T.hourly()
@@ -182,10 +222,25 @@ function T.profName(prof)
 end
 
 T.solves, T.solveTime, T.slowest, T.slowestLabel = 0, 0, 0, "-"
+-- A solve that never comes back must fail its test and name the route, not hang the suite: a count hook
+-- stops one after SOLVE_LIMIT seconds of processor time (a full route takes 1 to 3), and after HUNG_LIMIT
+-- of those no further route is planned. Lua 5.1 only in effect: LuaJIT's compiled code calls no hooks.
+local SOLVE_LIMIT, HUNG_LIMIT, hung = 30, 3, 0
 --- Solver.Solve, timed and counted. An error in the solver is raised with the label of the route.
 function T.solve(SW, prof, opts, label)
+    if hung >= HUNG_LIMIT then
+        error(("not planned (%s): the solver already ran out of time on %d routes"):format(label or "?", hung), 0)
+    end
     local t0 = os.clock()
+    debug.sethook(function()
+        if os.clock() - t0 > SOLVE_LIMIT then
+            debug.sethook()
+            hung = hung + 1
+            error(("no route after %d s"):format(SOLVE_LIMIT), 0)
+        end
+    end, "", 1000000)
     local ok, route = pcall(SW.Solver.Solve, prof, opts)
+    debug.sethook()
     local took = os.clock() - t0
     T.solves, T.solveTime = T.solves + 1, T.solveTime + took
     if took > T.slowest then T.slowest, T.slowestLabel = took, label or "?" end
@@ -352,10 +407,10 @@ end
 
 ---------------------------------------------------------------------------------------------- run
 local started = os.clock()
-print(("Project Income route solver - regression suite. Solver: %s  (%s)"):format(H.ROOT, T.interpreter))
+print(("Project Income route solver - regression suite. Solver: %s - %s  (%s)"):format(H.ROOT, T.solverName, T.interpreter))
 
 local count = { PASS = 0, FAIL = 0, KNOWN = 0, SKIP = 0 }
-local failed, stillKnown, nowPassing = {}, {}, {}
+local failed, stillKnown, nowPassing, regressed, unexpected = {}, {}, {}, {}, {}
 for _, msg in ipairs(groupErrors) do
     count.FAIL = count.FAIL + 1
     failed[#failed + 1] = "(suite)"
@@ -388,14 +443,28 @@ for _, t in ipairs(tests) do
         if known and status == "FAIL" then
             if threw then
                 note = "  [a known failure of 1.5.3 must fail by its check, not by an error]"
+            elseif known.fixed and not T.shipped then
+                note = ("  [REGRESSION: a failure of 1.5.3 that was fixed (%s) fails again]"):format(known.fixed)
+                regressed[#regressed + 1] = t.id
             elseif known.atMost and n > known.atMost then
                 note = ("  [WORSE than the known failure of 1.5.3, which shows at most %d]"):format(known.atMost)
             else
                 status = "KNOWN"
             end
         elseif known and status == "PASS" then
-            note = "  (was a known failure of 1.5.3 - delete its KNOWN entry once the fix is in)"
-            nowPassing[#nowPassing + 1] = t.id
+            if T.shipped then
+                if known.sometimes then
+                    note = ("  (1.5.3 fails this %s)"):format(known.sometimes)
+                else
+                    note = "  (expected to FAIL on 1.5.3: see its KNOWN entry - has the test lost its teeth?)"
+                    unexpected[#unexpected + 1] = t.id
+                end
+            elseif known.fixed then
+                note = "  (a known failure of 1.5.3, fixed here)"
+            else
+                note = "  (a known failure of 1.5.3 that passes here: mark its KNOWN entry `fixed` so it stays fixed)"
+                nowPassing[#nowPassing + 1] = t.id
+            end
         end
         count[status] = count[status] + 1
         if status == "FAIL" then failed[#failed + 1] = t.id end
@@ -412,10 +481,12 @@ local ran = count.PASS + count.FAIL + count.KNOWN + count.SKIP
 print(("\n%d tests: %d passed, %d FAILED, %d known failures of 1.5.3, %d skipped   (%d routes planned in %.1fs, the slowest %.2fs: %s; %.1fs in all)")
     :format(ran, count.PASS, count.FAIL, count.KNOWN, count.SKIP, T.solves, T.solveTime, T.slowest, T.slowestLabel, os.clock() - started))
 if #failed > 0 then print("FAILED: " .. table.concat(failed, ", ")) end
+if #regressed > 0 then print("REGRESSIONS (fixed after 1.5.3, failing again): " .. table.concat(regressed, ", ")) end
+if #unexpected > 0 then print("Known failures of 1.5.3 that PASSED on 1.5.3 (check these tests): " .. table.concat(unexpected, ", ")) end
 if #stillKnown > 0 then
     print("Known failures of 1.5.3 still failing (findings, see KNOWN in tests/regress.lua):")
     for _, id in ipairs(stillKnown) do print(("    %-22s %s"):format(id, KNOWN[id].why or "")) end
 end
-if #nowPassing > 0 then print("Known failures of 1.5.3 that pass here: " .. table.concat(nowPassing, ", ")) end
+if #nowPassing > 0 then print("Known failures of 1.5.3 that pass here (mark them `fixed` in KNOWN): " .. table.concat(nowPassing, ", ")) end
 local bad = count.FAIL > 0 or (opt.strict and count.KNOWN > 0)
 os.exit(bad and 1 or 0)
