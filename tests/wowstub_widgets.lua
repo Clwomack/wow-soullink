@@ -75,13 +75,19 @@ function M.install(C)
     -- -----------------------------------------------------------------------
     -- Classes: a chain of method tables, ending in the catch-all
     -- -----------------------------------------------------------------------
+    -- A name the stub DOES define, but on another class, is not answered either: FontString has
+    -- GetStringHeight and Button has not, and the addon tells the two apart by asking exactly that
+    -- (`widget.GetStringHeight and ...`, UI/Window.lua). A Button that answered would send it down a
+    -- branch the game never takes; calling such a method is "attempt to call method (a nil value)" here
+    -- as it is there.
     local fallbacks = {}
+    local defined = {}                 -- [method name] = true once any class has it
     local function Fallback(_, key)
         if type(key) ~= "string" then return nil end
         local f = fallbacks[key]
         if f ~= nil then return f or nil end
         local verb = key:match("^(%u%l+)")
-        if not (verb and VERBS[verb]) then
+        if defined[key] or not (verb and VERBS[verb]) then
             fallbacks[key] = false
             return nil
         end
@@ -106,6 +112,7 @@ function M.install(C)
 
     -- A method, counted by name on every call.
     local function def(cls, name, fn)
+        defined[name] = true
         cls.methods[name] = function(self, ...)
             counts[name] = (counts[name] or 0) + 1
             return fn(self, ...)
@@ -1249,25 +1256,27 @@ function M.install(C)
         f.OnClick = function(self) self.__s.blizzardOnClick = (self.__s.blizzardOnClick or 0) + 1 end
     end
 
-    function CreateFrame(frameType, name, parent, template, id)
-        counts.CreateFrame = (counts.CreateFrame or 0) + 1
+    -- The stub's own frames (template children, UIParent, the Blizzard windows of wowstub_api.lua) come
+    -- from here and are not counted: C.counts.CreateFrame is what the ADDON asked for (G.CreateFrame below).
+    function CreateFrame(frameType, name, parent, template, id, level)
+        level = level or 2
         if type(frameType) ~= "string" or not FRAME_TYPES[frameType] then
-            error(("CreateFrame: Unknown frame type '%s'"):format(tostring(frameType)), 2)
+            error(("CreateFrame: Unknown frame type '%s'"):format(tostring(frameType)), level)
         end
         if type(parent) == "string" then
             local named = G[parent]
-            if not named then error(("CreateFrame: no parent frame named %q"):format(parent), 2) end
+            if not named then error(("CreateFrame: no parent frame named %q"):format(parent), level) end
             parent = named
         end
         if parent ~= nil and not (type(parent) == "table" and parent.__s) then
-            error("CreateFrame: the parent is not a frame", 2)
+            error("CreateFrame: the parent is not a frame", level)
         end
         local applied = {}
         if template ~= nil then
-            if type(template) ~= "string" then error("CreateFrame: the template must be a string", 2) end
+            if type(template) ~= "string" then error("CreateFrame: the template must be a string", level) end
             for t in template:gmatch("[^,%s]+") do
                 if not TEMPLATES[t] then
-                    error(("CreateFrame: Couldn't find inherited node: %s"):format(t), 2)
+                    error(("CreateFrame: Couldn't find inherited node: %s"):format(t), level)
                 end
                 applied[#applied + 1] = t
             end
@@ -1286,8 +1295,12 @@ function M.install(C)
         if f.__s.name then G[f.__s.name] = f end
         return f
     end
-    G.CreateFrame = CreateFrame
-    W.CreateFrame = CreateFrame
+    G.CreateFrame = function(frameType, name, parent, template, id)
+        counts.CreateFrame = (counts.CreateFrame or 0) + 1
+        local f = CreateFrame(frameType, name, parent, template, id, 3)     -- 3: an error names the addon's line
+        return f
+    end
+    W.CreateFrame = CreateFrame          -- uncounted, for the stub's own frames
     W.TEMPLATES = TEMPLATES
     W.classes = classes
     W.NewFont = NewFont
