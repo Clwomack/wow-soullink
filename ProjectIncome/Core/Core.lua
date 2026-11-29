@@ -245,6 +245,12 @@ function SW.ItemName(id)
     return nil, nameWaits[id]
 end
 
+-- Was a name asked for that the client did not have yet? GET_ITEM_INFO_RECEIVED arrives for every
+-- item the client loads, whoever asked; the guide draws again only for one it is waiting on.
+function SW.WaitingForItem(id)
+    return id ~= nil and nameWaits[id] ~= nil
+end
+
 -- Recipe items (a "Pattern: ..." on a vendor) to the recipe they teach. Built on first use: it is only
 -- needed when a merchant is open.
 local recipeItems

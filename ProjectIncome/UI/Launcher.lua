@@ -13,8 +13,22 @@ local function Tooltip(tt)
     tt:AddLine("Project Income", 1, 0.82, 0.3)
     local prof = SW.CharDB().lastProf or SW.Prof.Mine()[1]
     if prof and SW.CharProf(prof).has then
-        local crafts, cost = SW.Plan.Remaining(prof)
-        tt:AddLine(("%s %d: about %d crafts and %s to go"):format(SW.ProfName(prof), SW.Prof.Rank(prof), crafts, SW.MoneyShort(cost)), 1, 1, 1)
+        -- Only what is already worked out. Plan.Remaining answers 0 crafts and 0c while there is no
+        -- route - which this line then printed as a fact, "about 0 crafts and 0c to go", on the first
+        -- hover after login - and it solved the route inside the tooltip when 20 ranks or fewer
+        -- were left. Now a hover only starts the route in the background (never in combat) and says so;
+        -- the next hover has the numbers.
+        local name, rank = SW.ProfName(prof), SW.Prof.Rank(prof)
+        if rank >= SW.Target(prof) then
+            tt:AddLine(("%s %d: done - nothing left to plan"):format(name, rank), 1, 1, 1)
+        elseif SW.Plan.RouteIfReady(prof) then
+            local crafts, cost = SW.Plan.Remaining(prof)
+            tt:AddLine(("%s %d: about %d crafts and %s to go"):format(name, rank, crafts, SW.MoneyShort(cost)), 1, 1, 1)
+        else
+            if not InCombatLockdown() then SW.Plan.Warm(prof) end
+            tt:AddLine(("%s %d: %s"):format(name, rank, SW.Plan.Solving(prof) and "working out the route..."
+                or "open the guide for the route"), 1, 1, 1)
+        end
     end
     -- every character's cooldowns at a glance
     local T = SW.Transmutes

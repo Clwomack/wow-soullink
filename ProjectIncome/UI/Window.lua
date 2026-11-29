@@ -58,6 +58,10 @@ end
 
 local win
 local views = {}          -- [id] = { frame, build, refresh }
+-- Items a row is waiting on for something other than the name (quality, use level): the redraw that
+-- finishes the row comes when the client sends them (GET_ITEM_INFO_RECEIVED, at the end of this file).
+local itemWaits = {}
+local NO_ONE = {}         -- "none of your other characters has any": shared, never written to
 -- The settings live in the YippYapp window (LibForever); the gear in the corner opens them. Without the
 -- lib they stay a tab of our own, so nothing is stranded.
 local HOSTED_SETTINGS = false
@@ -1047,6 +1051,7 @@ AltMenu = function(owner)
     do
         -- everything that is a guaranteed skill-up right now, cheapest-to-finish first
         local listed = {}
+        local leftovers       -- worked out once, when the first option that can be made needs it
         for _, o in ipairs(cur.orange or {}) do
             listed[o.spell] = true
             if worthOffering(o.yellow, o.grey, o.canMake) then
@@ -1060,7 +1065,8 @@ AltMenu = function(owner)
                 if (o.canMake or 0) > 0 then
                     label = label .. ("  |cff40bf40you can make %d|r"):format(o.canMake)
                     -- and what those are worth, so "might as well use them up" has a number on it
-                    for _, e in ipairs(Plan.Leftovers(prof) or {}) do
+                    leftovers = leftovers or Plan.Leftovers(prof) or {}
+                    for _, e in ipairs(leftovers) do
                         if e.spell == o.spell then
                             label = label .. (e.points >= 0.75
                                 and ("|cff8a8a8a, about %d skill|r"):format(math.floor(e.points + 0.5))
@@ -2054,8 +2060,13 @@ local function DrawTrainable(f, prof, c, y, n)
                 -- in our data - Items.lua carries itemLevel, which is a different number - so it
                 -- comes from the client, and a row it has not cached shows nothing there rather
                 -- than a wrong number.
-                local useLevel = row.item and row.item > 0 and C_Item and C_Item.GetItemInfo
-                    and select(5, C_Item.GetItemInfo(row.item))
+                local useLevel
+                if row.item and row.item > 0 and C_Item and C_Item.GetItemInfo then
+                    local name, _, _, _, level = C_Item.GetItemInfo(row.item)
+                    useLevel = level
+                    -- not loaded yet: the client sends it, and the redraw then finishes this row
+                    if not name then itemWaits[row.item] = true end
+                end
                 r.right:SetText((row.estimated and "|cffff8040*?|r " or "")
                     .. ((useLevel and useLevel > 1) and ("|cff8a8a8alvl %d|r"):format(useLevel) or ""))
                 r.tipItem, r.tipSpell = row.item, row.spell
@@ -2571,9 +2582,10 @@ local function RefreshRoute(f)
                 .. ((known or trainerOnly or sp) and "" or (" " .. StepSource(s, known))))
             -- the step's notes ("all 454 the route uses ...", "you have the mats") live in its tooltip:
             -- on the row they wrapped every line of the route
-            local notes = (MakeTag(s, (rank >= s.from and rank < s.to) and Plan.CraftsLeft(s, rank) or s.crafts)
-                .. MatsTag(s)):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", ""):gsub("%)%s+%(", "), (")
+            -- worked out once: the row, its notes and the open-click below all show this number
             local crafts = current and Plan.CraftsLeft(s, rank) or s.crafts
+            local notes = (MakeTag(s, crafts)
+                .. MatsTag(s)):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", ""):gsub("%)%s+%(", "), (")
             r:SetCrafts(tostring(crafts))
             acc.crafts = (acc.crafts or 0) + crafts
             r.right:SetText(Cost(crafts * Plan.StepCost(s), partial))
@@ -2587,7 +2599,7 @@ local function RefreshRoute(f)
             acc.cost, acc.value = acc.cost + plCost, acc.value + plValue
             acc.known = acc.known and plKnown
             r.tipItem, r.tipSpell = s.item, s.spell
-            local stepN = rank >= s.from and Plan.CraftsLeft(s, rank) or s.crafts
+            local stepN = crafts
             local baseTip = StepTooltip(s)
             local stepTip = function(tt)
                 baseTip(tt)
@@ -3601,7 +3613,8 @@ local function RefreshShop(f)
             -- Everything you own, not capped at the need: 8 in the bags used to read "4/4". And a material
             -- that has to come out of the bank says so, so nobody buys what is already theirs.
             -- where you already have some is listed under the line (WHERE IT IS, below)
-            local elsewhere = SW.Stock and SW.Stock.Elsewhere(e.id) or {}
+            -- the list Plan.Shopping's count already asked for (it was asked again here, per row)
+            local elsewhere = e.elsewhere or NO_ONE
             r.text:SetText(ItemText(e.id))
             local col = e.have >= e.need and "|cff40bf40" or "|cffffffff"
             -- the price of what is still to buy, not of the whole need
@@ -3999,8 +4012,51 @@ local function UpdatePriceNote()
     end
 end
 
-local function Refresh()
-    if not win or not win:IsShown() then return end
+-- WHY A REDRAW WAS ASKED FOR, AND HOW OFTEN ONE RUNS.
+-- Every request used to restart a 0.1 s timer and then redraw everything. One craft drew the whole
+-- window four or five times (the cast, two bag updates, the skill-up, the scan after it); requests
+-- closer together than 0.1 s drew nothing until they stopped, so nothing reflowed while the corner
+-- was dragged; and a looted item rebuilt the Trainers tab exactly as a learned recipe does.
+-- Now the first request draws on the next frame, more are folded into one draw at most every
+-- MIN_GAP, and nothing is scheduled while the guide is hidden (showing it asks again).
+-- A request can name its cause, and a page that shows nothing of that cause is left as it stands;
+-- the header, the price strip and the footer are drawn every time, the shopping panel for
+-- everything but "scan". No cause - and every direct Refresh(): a click, a tab - means everything.
+--   plan, rank, recipes, prices, names, trainer, merchant: as they read
+--   bags        something entered or left the bags (the counts follow them)
+--   settled     the bags have been quiet for 3 s (Plan: tools owned, the order of the alternatives)
+--   made        a craft was counted
+--   tradeskill  the profession window's list changed
+--   ah          the auction house opened or closed
+--   scan        a price scan began or ended: the footer and the strip only (new prices are "prices")
+--   quest       a quest was handed in (a special trainer's quests are read live)
+local MIN_GAP = 0.25
+local CHROME = { scan = true }
+local SKIPS = {
+    -- what to learn and where: skill, known recipes, trainer facts - nothing that is in the bags
+    trainers = { bags = true, settled = true, made = true, tradeskill = true, merchant = true, ah = true },
+    -- cooldowns and prices; the Philosopher's Stone row is the one thing here that is in the bags,
+    -- and "settled" covers it
+    income = { bags = true, made = true, tradeskill = true, merchant = true, trainer = true, ah = true },
+    settings = { bags = true, settled = true, made = true, tradeskill = true, merchant = true,
+                 trainer = true, names = true, ah = true, quest = true },
+}
+local pending, pendingAll = {}, false    -- causes asked for since the last draw; pendingAll: anything
+local lastDraw = 0                       -- GetTime() at the last draw
+local drawTimer, drawDue                 -- the one queued draw, and when it is due
+local drawnName                          -- the profession's name as the last draw wrote it
+
+-- Does this page (a view id, or "shop" for the panel beside the route) show any of what was asked for?
+local function Follows(id, asked)
+    if not asked or pendingAll then return true end
+    local skip = SKIPS[id]
+    for cause in pairs(pending) do
+        if not CHROME[cause] and not (skip and skip[cause]) then return true end
+    end
+    return false
+end
+
+local function Draw(drawPage, drawShop)
     -- the drawing follows whatever the guide is about, including a profession it cannot plan
     SW.SetCardArt(win.noGuideFor or win.prof)
     if UpdateDashboard() then return end
@@ -4027,9 +4083,9 @@ local function Refresh()
     win.luck:Select(SW.Solver.Luck())
     UpdatePriceNote()
     local v = views[win.view]
-    if v and v.frame then v.refresh(v.frame) end
+    if drawPage and v and v.frame then v.refresh(v.frame) end
     -- the shopping panel beside the route
-    if win.shopSide and win.shopSide:IsShown() then RefreshShop(win.shopSide.view) end
+    if drawShop and win.shopSide and win.shopSide:IsShown() then RefreshShop(win.shopSide.view) end
     -- Footer: where prices come from, and the scan button at the auction house.
     local src = SW.Prices.SourceText()
     win.status:SetText(src and ("|cff8a8a8aPrices:|r " .. src)
@@ -4040,13 +4096,44 @@ local function Refresh()
     win.scan:SetText(SW.Prices.Scanning() and "Scanning..." or "Scan prices")
 end
 
+-- `asked`: the queued draw, which answers only the causes named since the last one (above). Anything
+-- else - a click, a tab, a request with no cause - draws everything.
+local function Refresh(asked)
+    if not win or not win:IsShown() then return end
+    local drawPage, drawShop = Follows(win.view, asked), Follows("shop", asked)
+    wipe(pending)
+    pendingAll, lastDraw = false, GetTime()
+    drawnName = SW.ProfName(win.prof)
+    Plan.Drawing(true)        -- the bags are counted once for this draw (Plan.lua, ONE COUNT PER REDRAW)
+    Draw(drawPage, drawShop)
+    Plan.Drawing(false)
+end
+
 -- the profession the guide is showing, for /pi target
 function SW.WindowProf()
     return win and win.prof
 end
 
-function SW.RefreshWindow()
-    SW.Debounce("uiRefresh", 0.1, Refresh)
+local function Flush()
+    drawTimer, drawDue = nil, nil
+    if pendingAll or next(pending) then Refresh(true) end      -- nothing left: a click drew it meanwhile
+end
+
+--- Ask for a redraw. `cause`: one of the names above; nil means anything may have changed.
+--- `wait`: seconds this request can wait for another to come along and be drawn with it.
+function SW.RefreshWindow(cause, wait)
+    if type(cause) == "string" then pending[cause] = true else pendingAll = true end
+    if not (win and win:IsShown()) then return end             -- nothing to draw on; OnShow asks again
+    local now = GetTime()
+    -- a corner being dragged reflows more often than a stream of events needs to be drawn
+    local due = math.max(now + (type(wait) == "number" and wait or 0),
+        lastDraw + (win.sizing and 0.1 or MIN_GAP))
+    if drawTimer then
+        if drawDue <= due then return end                      -- the queued draw comes soon enough
+        drawTimer:Cancel()
+    end
+    drawDue = due
+    drawTimer = C_Timer.NewTimer(math.max(0, due - now), Flush)
 end
 
 local function SelectView(id)
@@ -4151,22 +4238,27 @@ local function AttachedFrames(host)
         for _, f in ipairs(kids) do out[#out + 1] = f end
     end
     for _, f in ipairs({ UIParent:GetChildren() }) do
-        for i = 1, (Try(f.GetNumPoints, f) or 0) do
-            local _, rel = Try(f.GetPoint, f, i)
-            if rel == host then
-                out[#out + 1] = f
-                break
+        -- A hidden frame is in nobody's way (Occupied drops it too), and most of what hangs under
+        -- UIParent is hidden: those are not asked for their anchors at all.
+        if Try(f.IsShown, f) then
+            for i = 1, (Try(f.GetNumPoints, f) or 0) do
+                local _, rel = Try(f.GetPoint, f, i)
+                if rel == host then
+                    out[#out + 1] = f
+                    break
+                end
             end
         end
     end
     return out
 end
 
-local function Occupied(x1, x2, y1, y2, host)
+-- `attached`: AttachedFrames(host), when the caller already has it.
+local function Occupied(x1, x2, y1, y2, host, attached)
     local hl, hr, hb, ht = Rect(host)
     local hw = (hl and hr) and (hr - hl) or 0
     local hh = (hb and ht) and (ht - hb) or 0
-    for _, f in ipairs(AttachedFrames(host)) do
+    for _, f in ipairs(attached or AttachedFrames(host)) do
         if f ~= win and f ~= host and f ~= hostBtn and Try(f.IsShown, f) and (Try(f.GetAlpha, f) or 1) > 0.1 then
             local l, r, b, t = Rect(f)
             -- The window's own backdrop and nine-slice fill it edge to edge and mean nothing here.
@@ -4192,12 +4284,18 @@ local function AttachBeside(host)
     end
     local w, h = win:GetWidth(), win:GetHeight()
     local pad = HostOverhang(host) + 4
+    -- Who is attached is looked up once for both sides: it asks every shown frame under UIParent for
+    -- its anchors, and used to be asked again for the left side.
+    local attached
     -- right, then left. A side that runs off the screen is not a side.
-    if r + pad + w <= UIParent:GetWidth() and not Occupied(r + pad, r + pad + w, t - h, t, host) then
-        win:SetPoint("TOPLEFT", host, "TOPRIGHT", pad, 0)
-        return true
+    if r + pad + w <= UIParent:GetWidth() then
+        attached = AttachedFrames(host)
+        if not Occupied(r + pad, r + pad + w, t - h, t, host, attached) then
+            win:SetPoint("TOPLEFT", host, "TOPRIGHT", pad, 0)
+            return true
+        end
     end
-    if l - 4 - w >= 0 and not Occupied(l - 4 - w, l - 4, t - h, t, host) then
+    if l - 4 - w >= 0 and not Occupied(l - 4 - w, l - 4, t - h, t, host, attached or AttachedFrames(host)) then
         win:SetPoint("TOPRIGHT", host, "TOPLEFT", -4, 0)
         return true
     end
@@ -4698,7 +4796,9 @@ function SW.ShowWindow(prof, view, attached)
     win.attached = attached and true or false
     -- asked for a profession or a tab: show it, not "choose a profession"
     if prof or attached or (view and view ~= "now") then win.dashSkip = true end
-    SW.Anchor()
+    -- Attached, it is anchored right after Show (below): doing it here as well was a second walk over
+    -- every frame on screen, in the frame the profession window itself is being built.
+    if not win.attached then SW.Anchor() end
     win:Show()
     -- the shared window handling places a window on its first show; attached, we sit by the profession window
     if win.attached then SW.Anchor() end
@@ -4946,15 +5046,47 @@ SW.Listen("LOGIN", function()
     end)
 end)
 
+-- What each of these changes on screen, so a page that shows none of it is not drawn again (the causes
+-- are listed above Refresh).
+-- PROFESSION_UPDATED is not in this list any more. It comes a second after every craft whether anything
+-- changed or not, and what can change with it has its own event: the rank (RANKS_CHANGED), the recipes
+-- (RECIPES_CHANGED) and the window's list (TRADE_SKILL_LIST_UPDATE, below). It was a full redraw per
+-- craft that showed nothing new. The one thing that scan can change without saying so is how the
+-- client spells the profession's name, so that alone is looked at (further down).
+for ev, cause in pairs({ PLAN_CHANGED = "plan", RANKS_CHANGED = "rank", MERCHANT_CHANGED = "merchant",
+                         TRAINER_CHANGED = "trainer", SCAN_STATE = "scan", RECIPES_CHANGED = "recipes",
+                         PRICES_CHANGED = "prices" }) do
+    SW.Listen(ev, function() SW.RefreshWindow(cause) end)
+end
 -- DATA_LOST arrives a second or two after login: a guide opened before then has to be told, or it keeps
 -- looking like a fresh install until something else redraws it.
-for _, ev in ipairs({ "PLAN_CHANGED", "RANKS_CHANGED", "MERCHANT_CHANGED", "TRAINER_CHANGED", "SCAN_STATE", "RECIPES_CHANGED",
-                     "PROFESSION_UPDATED", "PRICES_CHANGED", "DATA_LOST" }) do
-    SW.Listen(ev, SW.RefreshWindow)
-end
-SW.On("BAG_UPDATE_DELAYED", SW.RefreshWindow)
--- names arrive one item at a time: coalesce the redraws, but don't let a stream of them postpone it
-SW.On("GET_ITEM_INFO_RECEIVED", function() SW.Coalesce("itemInfo", 0.3, Refresh) end)
-SW.On("AUCTION_HOUSE_SHOW", SW.RefreshWindow)
-SW.On("AUCTION_HOUSE_CLOSED", SW.RefreshWindow)
-SW.On("TRADE_SKILL_LIST_UPDATE", SW.RefreshWindow)
+SW.Listen("DATA_LOST", function() SW.RefreshWindow() end)
+SW.On("BAG_UPDATE_DELAYED", function() SW.RefreshWindow("bags") end)
+-- Names arrive one item at a time: coalesce them. But the event comes for EVERY item the client loads,
+-- whoever asked - an auction scan, another addon, a chat full of links - and each used to redraw the
+-- guide every 0.3 s for as long as the stream lasted. Only an item the guide is waiting for counts: a
+-- name it asked for (SW.ItemName) or a row's quality and use level (itemWaits). An event that does
+-- not say which item is treated as before.
+local function NamesArrived() SW.RefreshWindow("names") end
+SW.On("GET_ITEM_INFO_RECEIVED", function(id)
+    if not (win and win:IsShown()) then return end
+    if id ~= nil then
+        if not (itemWaits[id] or SW.WaitingForItem(id)) then return end
+        itemWaits[id] = nil
+    end
+    SW.Coalesce("itemInfo", 0.3, NamesArrived)
+end)
+SW.On("AUCTION_HOUSE_SHOW", function() SW.RefreshWindow("ah") end)
+SW.On("AUCTION_HOUSE_CLOSED", function() SW.RefreshWindow("ah") end)
+SW.On("TRADE_SKILL_LIST_UPDATE", function() SW.RefreshWindow("tradeskill") end)
+SW.Listen("PROFESSION_UPDATED", function()
+    if win and win:IsShown() and SW.ProfName(win.prof) ~= drawnName then SW.RefreshWindow() end
+end)
+-- A special trainer's quests are read live (Special.lua) and no event of ours says one was handed in. The
+-- pages that follow the bags got the news with the quest's reward; the Trainers and Income tabs no longer
+-- redraw for the bags, so they are told here. Wrapped: an event this client does not have must not stop
+-- the file loading.
+pcall(SW.On, "QUEST_TURNED_IN", function() SW.RefreshWindow("quest") end)
+-- NOT on NEW_RECIPE_LEARNED, tempting as it is for the Trainers tab: a redraw asks Prof.Knows, which
+-- writes the recipe down as known, and the scan a second later then finds nothing new and never fires
+-- RECIPES_CHANGED - so the route is not planned again. The Trainers and Income tabs wait for that scan.

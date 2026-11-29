@@ -49,8 +49,14 @@ end
 -- Defense: the remembered route (STABLE) plus a switch for ten points held the dearer one. The craft
 -- screen then said one thing and the Route tab another. So the guide's pick becomes the remembered recipe
 -- for that stretch, and the route is planned again: the stable route now holds the guide's recipe.
--- Nothing happens when it is already remembered, so this cannot loop.
-local function AdoptSwap(prof, s, rank)
+-- Nothing happens when it is already remembered. That alone did not stop it looping: the solver may keep
+-- its own recipe there (a recipe to buy that is far cheaper than the stand-in), Remember then writes the
+-- solver's route back over this one, and the next redraw handed the stand-in over again - a full re-plan
+-- every 0.75 s for as long as the guide was on screen at a step whose recipe has to be bought. So the
+-- solver is asked ONCE per pair (the route's recipe, the guide's): asking again cannot change its answer.
+-- A recipe the player picks (Plan.Prefer) starts afresh.
+local adoptTried = {}   -- [prof] = { ["route's spell:guide's spell"] = true }, for this session
+local function AdoptSwap(prof, s, rank, routeSpell)
     if Plan.Locked(prof) then return end          -- a locked route is not rewritten, not even by the guide
     local last = SW.CharProf(prof).lastRoute
     if not (last and last.runs and s.spell) then return end
@@ -58,6 +64,11 @@ local function AdoptSwap(prof, s, rank)
     for _, run in ipairs(last.runs) do
         if run[1] <= rank and rank < run[2] and run[3] == s.spell then return end
     end
+    local tried = adoptTried[prof]
+    if not tried then tried = {}; adoptTried[prof] = tried end
+    local pair = (routeSpell or 0) .. ":" .. s.spell
+    if tried[pair] then return end                -- asked already, and the solver kept its own
+    tried[pair] = true
     local runs = {}
     for _, run in ipairs(last.runs) do
         if run[2] <= rank or run[1] >= to then
@@ -119,6 +130,8 @@ end
 local runner        -- the frame that drives the background solving
 local Stop          -- takes that frame's OnUpdate away again (defined below)
 local SLICE_MS = 6  -- time per frame given to solving: enough to be quick, small enough not to be seen
+local COMBAT_MS = 2 -- ...and in a fight, where the frame matters more than the route does
+local usual = 0     -- how long one stretch of solving (resume to yield) usually runs, in ms
 local SYNC_SPAN = 20 -- ranks still to go that are quick enough (about 8 ms) to work out on the spot
 
 function Plan.Count(id, withBank)
@@ -160,10 +173,17 @@ end
 local function Drive()
     if not next(jobs) then return Stop() end
     local started = debugprofilestop and debugprofilestop()
+    -- The clock is only looked at when a stretch of solving comes back, so a frame used to get the
+    -- whole slice and then one stretch more. Now the frame stops as soon as the usual stretch would
+    -- no longer fit. One stretch always runs, and an unusually long one still runs over - only the
+    -- solver can break those up (its yield points).
+    local slice = InCombatLockdown() and COMBAT_MS or SLICE_MS
     for key, job in pairs(jobs) do
         local prof = job.prof
         while true do
+            local before = started and debugprofilestop()
             local ok, res = coroutine.resume(job.co)
+            if before then usual = usual + (debugprofilestop() - before - usual) * 0.25 end
             if not ok then
                 SW.dbg("route for %s failed: %s", SW.ProfName(prof), tostring(res))
                 jobs[key] = nil
@@ -180,9 +200,9 @@ local function Drive()
                 SW.Fire("PLAN_CHANGED", prof)
                 break
             end
-            if not started or debugprofilestop() - started >= SLICE_MS then return end
+            if not started or debugprofilestop() - started + usual >= slice then return end
         end
-        if not started or debugprofilestop() - started >= SLICE_MS then return end
+        if not started or debugprofilestop() - started + usual >= slice then return end
     end
     if not next(jobs) then Stop() end
 end
@@ -482,6 +502,15 @@ function Plan.RouteIfReady(prof)
     return nil
 end
 
+-- Start working the route out in the background, for a caller that will ask again later and has
+-- nothing to show meanwhile (the minimap tooltip). Never solved on the spot, however short it is.
+function Plan.Warm(prof)
+    local rank = math.max(1, SW.PlanRank(prof))
+    local r = Cached(prof)
+    if r and (r.from == rank or (rank >= r.from and rank < r.to)) then return end
+    StartJob(prof, rank)
+end
+
 -- The route, solved here and now (no waiting). Used by anything that can't come back for the answer.
 function Plan.RouteNow(prof)
     local rank = math.max(1, SW.PlanRank(prof))
@@ -499,6 +528,7 @@ function Plan.Prefer(prof, spell)
     cp.prefer = cp.prefer or {}
     wipe(cp.prefer)                      -- one choice per group, and groups can't overlap
     if spell then cp.prefer[spell] = true end
+    adoptTried[prof] = nil               -- their choice is a new question for the solver (AdoptSwap)
     -- and it becomes the step being followed, until it goes grey or its target is reached
     if spell then
         local route = Cached(prof)
@@ -908,18 +938,22 @@ function Plan.Current(prof)
                 -- Leaving this nil put a hole in a table everything else treats as a route step, and
                 -- Plan.Remaining hit it the day a swap happened at exactly the step's first rank.
                 copy.crafts = Plan.CraftsLeft(copy, copy.from)
+                local routeSpell = step.spell         -- what the route had here, before the copy replaces it
                 step, swapped = copy, true
                 left = math.max(1, Plan.CraftsLeft(step, rank))
-                AdoptSwap(prof, copy, rank)
+                AdoptSwap(prof, copy, rank, routeSpell)
             end
         end
     end
+    -- A tool still to make (or buy) comes first: the step can't be crafted without it.
+    -- (Looked up before the line below: that line read `tool` when it was declared after it, which made
+    -- it a global - nil unless some other addon leaks one of that name, and then no step was ever followed.)
+    local tool = Plan.PendingTool(step)
     -- Whatever ends up on the card - the route's own recipe or a substitute - is what the player is
-    -- following, and it stays theirs until it goes grey, finishes, or they pick another.
+    -- following, and it stays theirs until it goes grey, finishes, or they pick another. While the card
+    -- is asking for a tool it is the tool they are after, not the recipe yet.
     if not tool and step.spell then Plan.SetActive(prof, step.spell, step.to) end
 
-    -- A tool still to make (or buy) comes first: the step can't be crafted without it.
-    local tool = Plan.PendingTool(step)
     local srcMats = step.mats
     if tool then
         left = 1
@@ -988,9 +1022,27 @@ end
 --   bank   how many of this tier's need come out of the bank - take those out before buying more
 --   alts   how many come from your other characters (SW.Stock) - mail those over before buying more
 --   short  what is still to buy for this tier
+--   elsewhere  who else holds it (SW.Stock.Elsewhere), for the Shopping row to list
 -- and per tier, toBuy: what its shortfall costs at today's prices.
+--
+-- ONE COUNT PER REDRAW. One redraw of the guide asks for this list five times (the tiles, the spent
+-- numbers twice, the shopping panel and its footer), and each used to count every material in the bags
+-- and look every one up on the other characters again. While the window is drawing (Plan.Drawing, set
+-- around its redraw) the first count answers all five. The next redraw, and anyone asking outside
+-- one, still reads the bags afresh. The time is checked too, so a redraw that stopped on an error
+-- cannot leave an old count standing: GetTime() does not move within a frame.
+local drawing, counted, countedAt = false, nil, nil
+function Plan.Drawing(on)
+    drawing, counted = on and true or false, nil
+end
+
 local function CountThem(groups)
-    local bagsLeft, bankLeft, altsLeft = {}, {}, {}
+    if drawing then
+        local now = GetTime()
+        if counted == groups and countedAt == now then return groups end
+        counted, countedAt = groups, now
+    end
+    local bagsLeft, bankLeft, altsLeft, whereOf = {}, {}, {}, {}
     for _, g in ipairs(groups) do
         g.toBuy = 0
         for _, e in ipairs(g.order) do
@@ -998,8 +1050,14 @@ local function CountThem(groups)
                 local bags = Count(e.id, false)
                 bagsLeft[e.id] = bags
                 bankLeft[e.id] = math.max(0, Count(e.id, true) - bags)
-                altsLeft[e.id] = SW.Stock and SW.Stock.ElsewhereTotal(e.id) or 0
+                -- asked once per material: the total for the sums here, the list for the Shopping row
+                local others, total = SW.Stock and SW.Stock.Elsewhere(e.id), 0
+                if others then
+                    for i = 1, #others do total = total + others[i].total end
+                end
+                altsLeft[e.id], whereOf[e.id] = total, others or false
             end
+            e.elsewhere = whereOf[e.id] or nil
             local fromBags = math.min(bagsLeft[e.id], e.need)
             local fromBank = math.min(bankLeft[e.id], e.need - fromBags)
             local fromAlts = math.min(altsLeft[e.id], e.need - fromBags - fromBank)
@@ -1165,6 +1223,8 @@ function Plan.Made(prof, spell, from, to)
     return n
 end
 
+local madeRows = {}     -- [prof] = { [spell] = its row in the data }, for Plan.MadeProfit
+
 --- Everything this character made at skill `from` up to `to`, as business: materials, what the products
 --- fetch, and whether every material had a price. An intermediate that another of these crafts used (a
 --- bolt for a shirt) is counted inside that craft, at what one costs to buy, not sold again on its own.
@@ -1173,8 +1233,14 @@ function Plan.MadeProfit(prof, from, to, getPrice)
     local log = MadeLog(prof)
     local data = SW.Data.professions[prof]
     if not (log and data) then return 0, 0, true, 0 end
-    local rowOf, counts, used = {}, {}, {}
-    for _, r in ipairs(data[2]) do rowOf[r[1]] = rowOf[r[1]] or r end
+    -- the spell -> row map is the data's and never changes: built once per profession, not once per
+    -- tier on every redraw (it was 103 KB of garbage a redraw for Blacksmithing's 437 recipes)
+    local rowOf, counts, used = madeRows[prof], {}, {}
+    if not rowOf then
+        rowOf = {}
+        for _, r in ipairs(data[2]) do rowOf[r[1]] = rowOf[r[1]] or r end
+        madeRows[prof] = rowOf
+    end
     for spell in pairs(log) do
         local n, r = Plan.Made(prof, spell, from, to), rowOf[spell]
         if n > 0 and r then
@@ -1213,7 +1279,10 @@ SW.On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spell)
     local bySpell = db.made[prof]
     bySpell[spell] = bySpell[spell] or {}
     bySpell[spell][rank] = (bySpell[spell][rank] or 0) + 1
-    if SW.RefreshWindow then SW.Debounce("madeRefresh", 0.5, SW.RefreshWindow) end
+    -- No hurry: the bags change a moment after every craft and that redraw shows this count too. Asked
+    -- for on its own it was one more full redraw per craft that showed nothing new. The wait is only
+    -- for a craft that somehow leaves the bags alone.
+    if SW.RefreshWindow then SW.RefreshWindow("made", 0.3) end
 end)
 
 function Plan.Remaining(prof)
@@ -1324,7 +1393,10 @@ SW.On("BAG_UPDATE_DELAYED", function()
         -- first tier listed turned the route into one with no Linen bolts in it. The counts on screen
         -- still follow the bags (have / need, still to buy); the route itself does not.
         Plan.ForgetShopping()
-        if SW.RefreshWindow then SW.Debounce("bagsRefresh", 0.5, SW.RefreshWindow) end
+        -- "settled": the pages that follow the bags draw again (tools owned, the order of the
+        -- alternatives); the Trainers tab, which shows nothing of them, does not. The window spaces
+        -- its own redraws now, so the second timer that used to stand here is gone.
+        if SW.RefreshWindow then SW.RefreshWindow("settled") end
     end)
 end)
 -- Prices seen at a vendor are kept for the next plan; closing the vendor no longer re-plans (as above).
