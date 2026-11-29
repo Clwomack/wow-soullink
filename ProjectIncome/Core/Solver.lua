@@ -786,11 +786,14 @@ end
 local function matsOf(r, crafts, price)
     local out, mats = {}, r[F_MATS]
     for i = 1, #mats, 2 do
-        local unit, src = price(mats[i])
+        local unit, src, unitCrafts = price(mats[i])
         -- what the shop would charge for one; what is already in the bags is counted where the step is
         -- shown (Plan), against the real counts. `full` is kept for the callers that read it.
+        -- craftsEach: for a material that is cheapest made ("craft"), the crafts one of them takes -
+        -- crafts the player makes too, though no step names them (route.casts counts them).
         out[#out + 1] = { id = mats[i], count = mats[i + 1] * crafts, per = mats[i + 1], unit = unit,
-                          full = unit, priceSource = src }
+                          full = unit, priceSource = src,
+                          craftsEach = src == "craft" and unitCrafts and unitCrafts > 0 and unitCrafts or nil }
     end
     return out
 end
@@ -855,22 +858,38 @@ local function Uncommitted(prof, opts)
     return out
 end
 
-function Solver.SolveOnce(prof, opts)
-    local data = SW.Data.professions[prof]
-    if not data then return nil end
-    local from, to = opts.from or 1, opts.to or 300
+-- The pricer for these options: one per set of known recipes (what is known decides what can be made,
+-- nothing else in a Solve changes a price), kept for the Solve (opts.memo: see ONE SOLVE, EACH PIECE ONCE).
+local function PricerFor(prof, opts)
+    local memo = opts.memo
+    if not memo then return Solver.NewPricer(prof, opts) end
+    local key = "price|" .. (opts.knownSig or "")
+    local price = memo[key]
+    if not price then
+        price = Solver.NewPricer(prof, opts)
+        memo[key] = price
+    end
+    return price
+end
+
+-- THE TABLE IS KEPT. What a recipe costs at a rank, and what the cheapest way on from there is, does not
+-- depend on where the route starts: planning the rest of a route from 240, then 254, then 247 (as the
+-- make-first search does, see WHERE THE STEP ENDS) is one table read from three places. So within a
+-- Solve the candidates and the table are built once per target, mode and the three sets that name a
+-- piece (see ONE SOLVE, EACH PIECE ONCE), and only carried further down when a piece starts lower.
+-- Not when the bags hold something the plan counts as paid for: how much of it a recipe would use up
+-- depends on where the route starts (CraftsOver from `from`), so that table is its own.
+local function BuildTable(prof, opts, data, from, to, price, have)
     local fast = opts.mode == "fast"
     local pricesUnknown = false
-    local price = Solver.NewPricer(prof, opts)
-    local have = Uncommitted(prof, opts)       -- what in the bags counts as paid for (BOUGHT FOR THE ROUTE)
-
     local cands, bySpell, makers = {}, {}, {}
     for _, r in ipairs(data[2]) do
         local once, onceSrc
-        if not usable(r, opts) then once, onceSrc = buyable(r, opts) end   -- 
-        if (usable(r, opts) or once) and not COOLDOWN[r[F_SPELL]] then     -- no cooldown crafts
+        local can = usable(r, opts)
+        if not can then once, onceSrc = buyable(r, opts) end
+        if (can or once) and not COOLDOWN[r[F_SPELL]] then     -- no cooldown crafts
             -- the skill each recipe needs and gives, worked out once: the rank loop below runs 300 times
-            local learn = Solver.LearnRank(r, opts, false)
+            local learn, learnIsGuess = Solver.LearnRank(r, opts, false)
             local learnFB = Solver.LearnRank(r, opts, true)
             -- Thresholds the game itself showed us beat our datamined ones (Forever moved some)
             local seen = opts.colors and opts.colors[r[F_SPELL]]
@@ -884,7 +903,6 @@ function Solver.SolveOnce(prof, opts)
             -- "Plan around what I own": the units you have cost nothing, so using them up wins
             local cost, vendorOnly, haveAll, unpriced, made =
                 craftCost(r, price, have, crafts, opts.haveFree and 0 or nil)
-            local _, learnIsGuess = Solver.LearnRank(r, opts, false)
             local unlearned = not (opts.known and opts.known[r[F_SPELL]])
             local markup = unlearned and (learnIsGuess and GUESSED_MARKUP or UNLEARNED_MARKUP) or 0
             local staticWeight, kinds = Solver.StaticWeight(r)
@@ -894,6 +912,7 @@ function Solver.SolveOnce(prof, opts)
                         learn = learn, learnFB = learnFB, first = learn < learnFB and learn or learnFB,
                         markup = markup, learnEst = learnIsGuess or nil,
                         yellow = yellow, grey = grey, ups = max(1, r[F_UPS]),
+                        needsTools = (r[F_TOOLS] and #r[F_TOOLS] > 0) or nil,
                         -- a recipe to buy: paid once, when the route starts on it
                         once = once, onceSrc = onceSrc }
             cands[#cands + 1] = c
@@ -1140,21 +1159,34 @@ function Solver.SolveOnce(prof, opts)
         return subset and Solver.Chance(c.yellow, c.grey, rank) >= Solver.Chance(w.yellow, w.grey, rank)
     end
 
+    -- (This runs for every recipe at every rank of every piece planned: the chance of a plain recipe is
+    -- worked out in place - Solver.Chance's own sum - and what does not change with the recipe is read
+    -- once, outside.)
+    local previous = opts.previous
+    local EffChance = Solver.EffChance
     local function baseCost(c, rank, fallback)
-        if rank >= c.grey then return nil end                 -- grey: no skill from it
+        local grey = c.grey
+        if rank >= grey then return nil end                 -- grey: no skill from it
         if (fallback and c.learnFB or c.learn) > rank then return nil end
         local r = c.r
-        -- making your own intermediates needs their recipes by now, too
-        for _, m in ipairs(c.make or {}) do
-            if (m.learn or 1) > rank then return nil end
+        local p
+        local make = c.make
+        if make then
+            -- making your own intermediates needs their recipes by now, too
+            for _, m in ipairs(make) do
+                if (m.learn or 1) > rank then return nil end
+            end
+            p = EffChance(c.yellow, grey, c.ups, make, rank)
+        else
+            local yellow = c.yellow
+            p = rank < yellow and 1 or (grey - rank) / (grey - yellow)
         end
-        local p = Solver.EffChance(c.yellow, c.grey, c.ups, c.make, rank)
         if p <= 0 then return nil end
         -- Under the floor a recipe costs CHANCE_FLOOR / p times as much a point (see CHANCE_FLOOR) -
         -- unless they asked for this one: the floor decides what we RECOMMEND, never what a player is
         -- allowed to make. A choice outranks our judgement about the odds.
         local floorPenalty = (p < CHANCE_FLOOR and not c.chosenByPlayer) and CHANCE_FLOOR / p or 1
-        if not toolsOK(r, rank) then return nil end
+        if c.needsTools and not toolsOK(r, rank) then return nil end
         if fast and c.once then return nil end   -- buying recipes is a gold decision
         if fast then
             -- one craft (and the intermediates made for it). The markup is not a material cost - it is
@@ -1166,7 +1198,7 @@ function Solver.SolveOnce(prof, opts)
         -- real one. Among last resorts, the fewest crafts.
         local weight = c.weight or UNPRICED * (c.makeCrafts or 1)
         -- STABLE: a recipe other than the one the last route had here must beat it by STICKY
-        local was = opts.previous and opts.previous[rank]
+        local was = previous and previous[rank]
         local sticky = (was and was ~= r[F_SPELL] and not Dominates(c, was, rank)) and (1 + STICKY) or 1
         return weight * (1 + (c.markup or 0)) * sticky * floorPenalty / p
     end
@@ -1193,13 +1225,15 @@ function Solver.SolveOnce(prof, opts)
         end
         return v
     end
-    local function stepCost(c, rank, fallback)
-        if opts.locked then
-            local was = opts.previous and opts.previous[rank]
-            local makes = opts.previousMakes and opts.previousMakes[rank]
+    local stepCost = baseCost
+    if opts.locked then
+        local previousMakes = opts.previousMakes
+        stepCost = function(c, rank, fallback)
+            local was = previous and previous[rank]
+            local makes = previousMakes and previousMakes[rank]
             if was and not Matches(c, was, makes) and LockedHolds(was, makes, rank, fallback) then return nil end
+            return baseCost(c, rank, fallback)
         end
-        return baseCost(c, rank, fallback)
     end
 
     -- f[rank][ci] = cost of reaching `to` from `rank` crafting cands[ci] now
@@ -1207,9 +1241,9 @@ function Solver.SolveOnce(prof, opts)
     best[to], bestStep[to] = 0, 0
     -- the rank drops every round, so recipes needing more skill than this can be left out from here on
     local last = #cands
-    -- opts.yield (set when the plan is solved in the background) is called every so often so a long route
-    -- can be spread over several frames instead of freezing one.
-    local yield, sinceYield = opts.yield, 0
+    -- `yield` (opts.yield, set when the plan is solved in the background) is called every so often so a
+    -- long route can be spread over several frames instead of freezing one.
+    local sinceYield = 0
     -- Ranks a step may not run through: the trainer visits. A run of one recipe that spans 75 would put
     -- "70-90 Rough Grinding Stone" on the page with the visit hidden somewhere inside it. Ending the run
     -- at the cap costs one switch and makes the list readable in the order you do it. nextBreak[rank] is
@@ -1227,54 +1261,100 @@ function Solver.SolveOnce(prof, opts)
             nextBreak[rank] = caps[i]
         end
     end
-    for rank = to - 1, from, -1 do
-        if yield then
-            sinceYield = sinceYield + 1
-            if sinceYield >= YIELD_EVERY then
-                sinceYield = 0
-                yield()
-            end
-        end
-        while last > 0 and cands[last].first > rank do last = last - 1 end
-        local row, b, bs = {}, huge, huge
-        local usedFallback = false
-        for pass = 1, 2 do
-            local fallback = pass == 2
-            for ci = 1, last do
-                local c = cands[ci]
-                local sc = stepCost(c, rank, fallback)
-                if sc then
-                    local cap = nextBreak[rank]
-                    local nxt = min(rank + c.ups, cap or to, to)
-                    local tail
-                    if nxt >= to then
-                        tail = 0
-                    else
-                        -- at a cap the run is over, whatever continuing would have cost
-                        local stay = not (cap and nxt >= cap) and f[nxt] and f[nxt][ci]
-                        local switch = best[nxt] + SWITCH_PENALTY * bestStep[nxt]
-                        tail = (stay and stay < switch) and stay or switch
-                    end
-                    local v = sc + tail
-                    row[ci] = v
-                    -- starting on a recipe you have to buy costs the recipe, once
-                    local entry = v + ((not fast and c.once) or 0)
-                    if entry < b then b = entry end
-                    if sc < bs then bs = sc end
+    local T = { cands = cands, bySpell = bySpell, makers = makers, makerInfo = makerInfo, ctx = ctx,
+                f = f, best = best, bestStep = bestStep, fb = fb, nextBreak = nextBreak, breaksAt = breaksAt,
+                fast = fast, pricesUnknown = pricesUnknown, low = to }
+    -- The table from as far down as it already goes to rank `downTo`. Returns the rank where nothing can
+    -- raise skill with what we know, when there is one at or above `downTo` (the table stops there).
+    function T.extend(downTo, yield)
+        if T.gapAt then return T.gapAt >= downTo and T.gapAt or nil end
+        for rank = T.low - 1, downTo, -1 do
+            if yield then
+                sinceYield = sinceYield + 1
+                if sinceYield >= YIELD_EVERY then
+                    sinceYield = 0
+                    yield()
                 end
             end
-            if b < huge then usedFallback = fallback break end
-        end
-        if b == huge then
-            -- nothing can raise skill at this rank with what we know: plan up to the gap instead
-            local res = Solver.SolveOnce(prof, setmetatable({ to = rank }, { __index = opts }))
-            if res and not res.gapAt then
-                res.gapAt, res.gapOptions = rank, Solver.GapOptions(prof, rank, opts, price)
+            while last > 0 and cands[last].first > rank do last = last - 1 end
+            local row, b, bs = {}, huge, huge
+            local usedFallback = false
+            for pass = 1, 2 do
+                local fallback = pass == 2
+                for ci = 1, last do
+                    local c = cands[ci]
+                    -- (most of the list is grey by the upper ranks: passed over here, not asked)
+                    local sc = rank < c.grey and stepCost(c, rank, fallback)
+                    if sc then
+                        local cap = nextBreak[rank]
+                        local nxt = min(rank + c.ups, cap or to, to)
+                        local tail
+                        if nxt >= to then
+                            tail = 0
+                        else
+                            -- at a cap the run is over, whatever continuing would have cost
+                            local stay = not (cap and nxt >= cap) and f[nxt] and f[nxt][ci]
+                            local switch = best[nxt] + SWITCH_PENALTY * bestStep[nxt]
+                            tail = (stay and stay < switch) and stay or switch
+                        end
+                        local v = sc + tail
+                        row[ci] = v
+                        -- starting on a recipe you have to buy costs the recipe, once
+                        local entry = v + ((not fast and c.once) or 0)
+                        if entry < b then b = entry end
+                        if sc < bs then bs = sc end
+                    end
+                end
+                if b < huge then usedFallback = fallback break end
             end
-            return res
+            if b == huge then
+                -- nothing can raise skill at this rank with what we know: the table stops here
+                T.gapAt = rank
+                return rank
+            end
+            f[rank], best[rank], bestStep[rank], fb[rank] = row, b, bs, usedFallback
+            T.low = rank
         end
-        f[rank], best[rank], bestStep[rank], fb[rank] = row, b, bs, usedFallback
     end
+    return T
+end
+
+function Solver.SolveOnce(prof, opts)
+    local data = SW.Data.professions[prof]
+    if not data then return nil end
+    local from, to = opts.from or 1, opts.to or 300
+    local memo = opts.memo                     -- set when Solver.Solve plans the pieces (ONE SOLVE)
+    local price = PricerFor(prof, opts)
+    local have                                 -- what in the bags counts as paid for (BOUGHT FOR THE ROUTE)
+    if memo and memo.haveSet then
+        have = memo.have
+    else
+        have = Uncommitted(prof, opts)
+        if memo then memo.have, memo.haveSet = have, true end
+    end
+    -- the candidates and the table: this Solve's own if it has one for this piece (THE TABLE IS KEPT)
+    local T, key
+    if memo and not (have and next(have)) then
+        key = ("table|%s|%s|%s|%s|%s"):format(tostring(to), tostring(opts.mode), opts.madeSig or "",
+            opts.knownSig or "", opts.ownedSig or "")
+        T = memo[key]
+    end
+    if not T then
+        T = BuildTable(prof, opts, data, from, to, price, have)
+        if key then memo[key] = T end
+    end
+    local gapAt = T.extend(from, opts.yield)
+    if gapAt then
+        -- nothing can raise skill at that rank with what we know: plan up to the gap instead
+        local res = Solver.SolveOnce(prof, setmetatable({ to = gapAt }, { __index = opts }))
+        if res and not res.gapAt then
+            res.gapAt, res.gapOptions = gapAt, Solver.GapOptions(prof, gapAt, opts, price)
+        end
+        return res
+    end
+    local cands, bySpell, makers, makerInfo, ctx = T.cands, T.bySpell, T.makers, T.makerInfo, T.ctx
+    local f, best, bestStep, fb, nextBreak, breaksAt = T.f, T.best, T.bestStep, T.fb, T.nextBreak, T.breaksAt
+    local fast, pricesUnknown = T.fast, T.pricesUnknown
 
     -- walk the table forward and collapse consecutive ranks on the same recipe into steps
     local steps, total, cost = {}, 0, 0
@@ -1411,7 +1491,7 @@ function Solver.SolveOnce(prof, opts)
     for _, s in ipairs(steps) do
         staticWeight = staticWeight + s.crafts * (Solver.StaticWeight(s.row or bySpell[s.spell].r))
     end
-    return { steps = steps, crafts = total, weight = staticWeight, makers = makerInfo,
+    return { steps = steps, crafts = total, weight = staticWeight, makers = makerInfo, toolMakers = makers,
              cost = costKnown and cost or nil, knownCost = cost,
              pricesUnknown = pricesUnknown or not costKnown, from = from, to = to, mode = opts.mode,
              pricedTo = not fast and (unpricedFrom or to) or nil }
@@ -1534,14 +1614,55 @@ local function MakeFirstStep(info, need, have, rank, to, price)
     return st
 end
 
+-- THE TOOLS A MAKE-FIRST STEP NEEDS. The table lists a tool before the first of its own steps that needs
+-- it (SolveOnce); a make-first step is put in afterwards, and nothing listed what it needs: "110-116
+-- Gold Power Core" without the Arclight Spanner and hammer it takes - named only at a later step, or
+-- never. Now the step asks for them itself: one a later step already lists moves up to here, any other
+-- is made or bought here, as the table would have had it. `owned` is what the player has by then.
+local function ToolsFirst(step, rest, owned, makers, opts, price)
+    local planned = {}
+    for id, v in pairs(owned or {}) do planned[id] = v end
+    local ctx = { owned = planned, makers = makers or {}, opts = opts }
+    local function add(cat, depth)
+        if hasTool(cat, planned) or depth > 3 then return end
+        for _, s in ipairs(rest) do
+            for j, t in ipairs(s.prereqs or {}) do
+                if t.tool and t.item and hasTool(cat, { [t.item] = true }) then
+                    table.remove(s.prereqs, j)
+                    step.prereqs[#step.prereqs + 1] = t
+                    planned[t.item] = true
+                    return
+                end
+            end
+        end
+        local how = toolHow(cat, step.from, ctx)
+        if type(how) ~= "table" then return end
+        if how.maker then
+            local mr = how.maker
+            for _, sub in ipairs(mr[F_TOOLS] or {}) do add(sub, depth + 1) end
+            local learn, est = Solver.LearnRank(mr, opts)
+            step.prereqs[#step.prereqs + 1] = { tool = true, category = cat, item = how.id, spell = mr[F_SPELL],
+                qty = mr[F_QTY], source = mr[F_SRC], learn = learn, learnEstimated = est,
+                yellow = mr[F_YELLOW], grey = mr[F_GREY], mats = matsOf(mr, 1, price), cost = (craftCost(mr, price)) }
+            planned[how.id] = true
+        else
+            step.prereqs[#step.prereqs + 1] = { tool = true, buy = true, category = cat, item = how.buy,
+                                                cost = how.price, mats = {} }
+            planned[how.buy] = true
+        end
+    end
+    for _, cat in ipairs(step.tools or {}) do add(cat, 0) end
+end
+
 -- The rest of the route takes them ready made: on each step's list, so its counts stay right, but not
--- to buy and not costed twice - the step that makes them carries their materials.
+-- to buy and not costed twice - the step that makes them carries their materials (and is charged for
+-- them less what the steps that use them earn over their own: see WHAT A MAKE-FIRST STEP COSTS).
 local function UseMade(steps, item, makeStep)
     for _, s in ipairs(steps) do
         for _, m in ipairs(s.mats or {}) do
             if m.id == item and m.priceSource ~= "made" then
                 local was = (m.unit or 0) * (m.count or 0)
-                m.unit, m.full, m.priceSource = 0, 0, "made"
+                m.unit, m.full, m.priceSource, m.craftsEach = 0, 0, "made", nil
                 if s.cost then s.cost = max(0, s.cost - was) end
                 if s.cost and s.crafts > 0 then s.costEach = s.cost / s.crafts end
                 if makeStep then makeStep.madeFor.users[#makeStep.madeFor.users + 1] = s end
@@ -1637,18 +1758,56 @@ local function Holds(opts, info, item, need, have, held, price)
     return crafts * info.qty >= (need - have) / 2
 end
 
--- What the steps before `rest` leave the player with: their recipes learned, their tools made.
-local function After(opts, steps)
-    local learned, owned = {}, {}
+-- ONE SOLVE, EACH PIECE ONCE. Planning the rest of the route after a make-first step asks for the same
+-- piece again and again - the same skill range with the same things made first, recipes learned and
+-- tools made by then: Tailoring planned 52 pieces for one route and Engineering 61, more than half of
+-- them exact repeats, and that was nearly all of the half second each took. A piece is now planned once
+-- per Solve and handed out as a copy (opts.memo, set by Solver.Solve; SolveRoute, CopyRoute): the route
+-- is the same, the wait is not. What names a piece: from, to, and the three sets below (madeSig,
+-- knownSig, ownedSig) - everything else in the options is the same for the whole Solve.
+local function SetSig(set)
+    local ids = {}
+    for id in pairs(set) do ids[#ids + 1] = id end
+    table.sort(ids)
+    return table.concat(ids, ",")
+end
+
+-- Options for planning a piece of the route: the caller's, with `over` on top. Never a chain of them:
+-- a piece's own settings are copied down, so reading an option costs the same however deep the
+-- planning has gone (eleven deep, every `opts.known` of every recipe walked eleven tables).
+local OVER = { "from", "to", "madeFirst", "madeSig", "known", "learned", "knownSig", "owned", "tools", "ownedSig" }
+local function Child(opts, over)
+    local top = opts.top
+    if not top then return setmetatable(over, { __index = opts }) end
+    for _, k in ipairs(OVER) do
+        if over[k] == nil then over[k] = rawget(opts, k) end
+    end
+    return setmetatable(over, top.childMeta)
+end
+
+-- What the steps before `rest` leave the player with: their recipes learned, their tools made - put
+-- into `over`, the options the rest is planned with. All that was learned and made on the way so far
+-- is one set each (learned, tools) over what the character had when the route began (opts.baseKnown,
+-- opts.owned), and each set has a name for the memo.
+local function After(opts, steps, over)
+    local learned, tools, owned = {}, {}, {}
+    for spell in pairs(opts.learned or {}) do learned[spell] = true end
+    for id in pairs(opts.tools or {}) do tools[id] = true end
     for id, v in pairs(opts.owned or {}) do owned[id] = v end
     for _, s in ipairs(steps) do
         learned[s.spell] = true
-        for _, t in ipairs(s.prereqs or {}) do if t.item then owned[t.item] = true end end
+        for _, t in ipairs(s.prereqs or {}) do
+            if t.item then owned[t.item], tools[t.item] = true, true end
+        end
     end
-    local known = setmetatable({}, { __index = function(_, spell)
-        return learned[spell] or (opts.known and opts.known[spell]) or nil
+    local base = opts.baseKnown
+    if base == nil and not opts.top then base = opts.known end
+    over.learned, over.tools, over.owned = learned, tools, owned
+    over.known = setmetatable({}, { __index = function(_, spell)
+        return learned[spell] or (base and base[spell]) or nil
     end })
-    return known, owned
+    over.knownSig, over.ownedSig = SetSig(learned), SetSig(tools)
+    return over
 end
 
 -- One recipe in two steps side by side, with no trainer visit between them, is one step. Re-planning
@@ -1666,6 +1825,9 @@ local function MergeRuns(steps, breaks)
         if p and p.spell == s.spell and p.to == s.from and not (p.madeFor and s.madeFor)
            and not (breaks and breaks[s.from]) and (p.make == nil) == (s.make == nil) then
             local made = p.madeFor or s.madeFor
+            -- what one craft of the make-first step's materials costs: its own figure, before the two
+            -- are added up (the run for skill beside it is costed less what a vendor pays)
+            local madeEach = made and ((p.madeFor and p.costEach) or (s.madeFor and s.costEach)) or nil
             p.to, p.crafts = s.to, p.crafts + s.crafts
             p.attempts = (p.attempts or 0) + (s.attempts or 0)
             p.variance = (p.variance or 0) + (s.variance or 0)
@@ -1681,9 +1843,10 @@ local function MergeRuns(steps, breaks)
             if made then
                 -- one step now: the crafts the route uses, or those the whole stretch of skill takes
                 -- when that is more (the rest are for skill) - counted afresh over the joined ranks,
-                -- at what the make-first step's materials cost (they are not sold: no vendor credit)
+                -- at what the make-first step's materials cost; what the ones made for skill sell for
+                -- comes off when the route is charged (ChargeMadeFirst)
                 p.madeFor = made
-                p.costEach = (p.madeFor == s.madeFor) and s.costEach or p.costEach
+                p.costEach = madeEach
                 CountMadeFirst(p, 0)
             end
             for _, t in ipairs(s.prereqs or {}) do p.prereqs[#p.prereqs + 1] = t end
@@ -1715,15 +1878,64 @@ end
 --- set for the whole shopping list (Solver.ListLuck).
 local SolveMadeFirst
 
--- one route, its runs joined: what the recursion below plans the pieces with
+-- A route of its own to change: every step, its materials and what it needs first are copies, and a
+-- make-first step's users point at the copies. (What planning never changes - the recipe's row, what it
+-- makes on the way, its alternatives - is shared.)
+local function CopyRoute(route)
+    local out, steps, twin = {}, {}, {}
+    for k, v in pairs(route) do out[k] = v end
+    for i, s in ipairs(route.steps) do
+        local c = {}
+        for k, v in pairs(s) do c[k] = v end
+        if s.mats then
+            c.mats = {}
+            for j, m in ipairs(s.mats) do
+                local m2 = {}
+                for k, v in pairs(m) do m2[k] = v end
+                c.mats[j] = m2
+            end
+        end
+        if s.prereqs then
+            c.prereqs = {}
+            for j, t in ipairs(s.prereqs) do c.prereqs[j] = t end
+        end
+        steps[i], twin[s] = c, c
+    end
+    for _, c in ipairs(steps) do
+        local mf = c.madeFor
+        if mf then
+            local users = {}
+            for j, u in ipairs(mf.users or {}) do users[j] = twin[u] or u end
+            c.madeFor = { need = mf.need, have = mf.have, extra = mf.extra, users = users }
+        end
+    end
+    out.steps = steps
+    return out
+end
+
+-- one route, its runs joined: what the recursion below plans the pieces with - each piece once (see
+-- ONE SOLVE, EACH PIECE ONCE): the memo keeps its own copy, since whoever asked goes on to change theirs
 local function SolveRoute(prof, opts)
+    local memo, key = opts.memo, nil
+    if memo then
+        key = ("%s|%s|%s|%s|%s|%s"):format(tostring(opts.from or 1), tostring(opts.to or 300), tostring(opts.mode),
+            opts.madeSig or "", opts.knownSig or "", opts.ownedSig or "")
+        local hit = memo[key]
+        if hit then return CopyRoute(hit) end
+    end
     local route = SolveMadeFirst(prof, opts)
-    if route and route.steps then route.steps = MergeRuns(route.steps, opts.breaks) end
+    if route and route.steps then
+        route.steps = MergeRuns(route.steps, opts.breaks)
+        if memo then memo[key] = CopyRoute(route) end
+    end
     return route
 end
 
 function Solver.Solve(prof, opts)
-    local route = SolveRoute(prof, opts)
+    -- the options of this one Solve: the caller's, with the memo on top (never written into theirs)
+    local top = setmetatable({ memo = {}, baseKnown = opts.known }, { __index = opts })
+    top.top, top.childMeta = top, { __index = top }
+    local route = SolveRoute(prof, top)
     if route and route.steps then Solver.ListLuck(route, opts.yield) end
     return route
 end
@@ -1736,7 +1948,7 @@ function SolveMadeFirst(prof, opts)
     local held = opts.held or opts.haveMats
     local to, have, steps, makers = opts.to or 300, held or {}, route.steps, route.makers
     local done = opts.madeFirst or {}
-    local price = Solver.NewPricer(prof, opts)
+    local price = PricerFor(prof, opts)
     -- the first rank where an intermediate the rest uses can be learned and still gives skill - and
     -- making them all there pays (PaysToMakeFirst). That rank can fall inside a step: Bolt of Mageweave
     -- gives skill from 140 to 150 only, in the middle of "135-150 Small Silk Pack". Where it does not
@@ -1791,24 +2003,25 @@ function SolveMadeFirst(prof, opts)
     -- opening inside a step: that step runs to the rank, planned again
     local head
     if atRank > steps[at].from then
-        local known0, owned0 = After(opts, out)
-        head = SolveRoute(prof, setmetatable({ from = steps[at].from, to = atRank, known = known0,
-            owned = owned0 }, { __index = opts }))
+        head = SolveRoute(prof, Child(opts, After(opts, out, { from = steps[at].from, to = atRank })))
         if not head then return route end
         for _, s in ipairs(head.steps) do out[#out + 1] = s end
     end
     local madeFirst = {}
     for it in pairs(done) do madeFirst[it] = true end
     madeFirst[item] = true
-    local known, owned = After(opts, out)
+    -- the options the rest is planned with, from rank a (to b, or the route's end)
+    local after = After(opts, out, { madeFirst = madeFirst, madeSig = SetSig(madeFirst) })
+    local function piece(a, b)
+        local over = { from = a, to = b }
+        for k, v in pairs(after) do over[k] = v end
+        return Child(opts, over)
+    end
     -- the rest from a rank, planned once per rank however many times the count is tried
     local cache = {}
     local function restFrom(r)
         if r >= to then return { steps = {}, makers = makers } end
-        if cache[r] == nil then
-            cache[r] = SolveRoute(prof, setmetatable({ from = r, madeFirst = madeFirst, known = known,
-                owned = owned }, { __index = opts })) or false
-        end
+        if cache[r] == nil then cache[r] = SolveRoute(prof, piece(r)) or false end
         return cache[r] or nil
     end
     -- WHERE THE STEP ENDS (see THE STEP ENDS WHERE ITS CRAFTS REACH). k points from here take reach[k]
@@ -1859,11 +2072,11 @@ function SolveMadeFirst(prof, opts)
         local step = MakeFirstStep(info, need, mine, p, rankAt[k], price)
         out[#out + 1] = step
         UseMade(rest.steps, item, step)
+        ToolsFirst(step, rest.steps, after.owned, route.toolMakers, opts, price)
     elseif k > 0 then
         -- the rest needs none after all (it uses them only below this rank, or you hold them all):
         -- this skill is planned like any other, or those ranks would have no step at all
-        local fill = SolveRoute(prof, setmetatable({ from = p, to = rankAt[k], madeFirst = madeFirst,
-            known = known, owned = owned }, { __index = opts }))
+        local fill = SolveRoute(prof, piece(p, rankAt[k]))
         if not fill then return route end
         fills[#fills + 1] = fill
         for _, s in ipairs(fill.steps) do out[#out + 1] = s end
@@ -1899,7 +2112,107 @@ end
 -- it, through the intermediates made for them) - a lower bound, as running short of one material makes
 -- running short of another sharing its steps more likely, never less - so the list lasts at least
 -- that often. Which recipes the route picks does not change; only its counts.
+-- HOW FAR z MAY GO (LuckCap). Until 1.5.4 it was searched up to eight standard deviations over the
+-- setting, and when the list could not be made to last - a step short for a reason no count covers - it
+-- ended there: every step of the route padded by eight or nine deviations (Engineering 597 crafts where
+-- 401 are expected), the wanted odds still not reached, and nothing said so. Now z stops where no sound
+-- route needs more: a count's unlucky end is at worst exponential (the crafts one point takes at a low
+-- chance; sums of them are thinner), and such a count passes its mean by z deviations in at most
+-- e^-(1+z) of runs. A list of M things that can run short - each material to buy, each make-first step
+-- - lasts in q of runs when each lasts in 1 - (1-q)/M of them, which is z = ln(M / (1-q)) - 1: 2.4 for
+-- "average" and fifteen materials, 4.0 for "bad". If the list does not last that often even there, z is
+-- not the answer: the route says so (route.luckShort, with route.listOdds what it does reach) and pads
+-- only as far as the setting asks for the runs a count can still save.
 -- ---------------------------------------------------------------------------
+local function LuckCap(steps, lo, want)
+    local seen, n = {}, 0
+    for _, s in ipairs(steps) do
+        if s.madeFor then n = n + 1 end
+        for _, m in ipairs(s.mats or {}) do
+            if m.priceSource ~= "made" and not seen[m.id] then seen[m.id], n = true, n + 1 end
+        end
+    end
+    return max(lo, math.log(max(1, n) / (1 - want)) - 1)
+end
+
+-- WHAT A MAKE-FIRST STEP COSTS. Its materials are bought once, by it; the steps that use what it makes
+-- list those as made, at nothing. But a craft costs its materials less what a vendor pays for it, never
+-- under nothing (ONE ROUTE) - and a shirt that sold for more than its thread set the rest against its
+-- bolt while it made that bolt on the way, and could not once the bolts were another step's: the bolts
+-- were charged in full there and the shirt's sale beyond its thread was thrown away. So making first
+-- RAISED what the route said it cost (Tailoring 187.6g to 212.8g) while what was really spent fell
+-- (187.6g to 182.1g). Now the step that makes them is charged its materials less what its users' sales
+-- leave over their own materials - never more than the made units a user took are worth, and each
+-- user's surplus only once - and less what a vendor pays for those made beyond the route's need, for
+-- skill. The same sum as if each user made its own; still never a gain.
+local function Surplus(u)
+    if u.madeFor then return 0 end          -- (a make-first step's own are used, not sold)
+    local facts = u.item and u.item > 0 and itemFacts(u.item)
+    if not (facts and not facts[4]) then return 0 end
+    local own = 0
+    for _, m in ipairs(u.mats or {}) do
+        if m.priceSource ~= "made" then
+            if not m.unit then return 0 end
+            own = own + (m.count or 0) * m.unit
+        end
+    end
+    return max(0, u.crafts * (u.qty or 1) * facts[2] - own)
+end
+
+local function ChargeMadeFirst(steps)
+    local spare                 -- user step -> what its sales leave over its own materials, not yet used
+    for i, s in ipairs(steps) do
+        local mf = s.madeFor
+        if mf and s.costEach then
+            spare = spare or {}
+            local each = s.costEach / max(1, s.qty or 1)        -- what one of them costs to make
+            local facts = s.item and s.item > 0 and itemFacts(s.item)
+            local sell = facts and not facts[4] and facts[2] or 0
+            local credit = (mf.extra or 0) * min(each, sell)
+            for k = i + 1, #steps do
+                local u = steps[k]
+                for _, m in ipairs(u.mats or {}) do
+                    if m.id == s.item and m.priceSource == "made" and (m.count or 0) > 0 then
+                        local left = spare[u]
+                        if left == nil then left = Surplus(u) end
+                        local take = min(left, m.count * each)
+                        spare[u] = left - take
+                        credit = credit + take
+                    end
+                end
+            end
+            s.cost = max(0, s.costEach * s.crafts - credit)
+        end
+    end
+end
+
+-- A route's totals with the counts as they stand: its crafts; its casts - every craft, with the
+-- intermediates made on the way or cheapest made, and the tools and stations made first; what the plan
+-- reckons it costs (the steps and what they need first; a craft that pays for itself free, never a gain)
+-- and whether every step could be priced; and what is really spent - the list at its prices, less what
+-- a vendor pays for everything made and not used.
+local function Totals(steps)
+    local crafts, casts, cost, known, spent = 0, 0, 0, true, 0
+    for _, s in ipairs(steps) do
+        crafts, casts = crafts + s.crafts, casts + s.crafts
+        for _, m in ipairs(s.make or {}) do casts = casts + ceil(s.crafts * m.per - 1e-6) end
+        for _, m in ipairs(s.mats or {}) do
+            if m.craftsEach then casts = casts + ceil((m.count or 0) * m.craftsEach - 1e-6) end
+            if m.priceSource ~= "made" then spent = spent + (m.count or 0) * (m.unit or 0) end
+        end
+        if s.cost then cost = cost + s.cost else known = false end
+        local facts = s.item and s.item > 0 and itemFacts(s.item)
+        if facts and not facts[4] then
+            local sold = s.madeFor and (s.madeFor.extra or 0) or s.crafts * (s.qty or 1)
+            spent = spent - sold * facts[2]
+        end
+        for _, t in ipairs(s.prereqs or {}) do
+            cost, spent = cost + (t.cost or 0), spent + (t.cost or 0)
+            if t.spell and not t.buy then casts = casts + 1 end
+        end
+    end
+    return crafts, casts, cost, known, spent
+end
 
 -- Every count of the route at `z`: the skill steps' crafts, what each make-first step makes for the
 -- steps after it (less what you hold), and each step's materials and cost.
@@ -1922,135 +2235,214 @@ local function Recount(steps, z)
         end
         if s.costEach then s.cost = s.costEach * s.crafts end
     end
+    ChargeMadeFirst(steps)
 end
 
--- What each material really takes over the route, in LIST_RUNS runs of it, played rank by rank with the
--- real odds: each point a skill step's recipe gives is a geometric draw (Solver.Chance), and a make-first
--- step's crafts are tossed one by one for the skill they reach - when that falls short of the step's
--- planned rank, the next step starts that much lower and crafts that much more. The normal approximation
--- of each step's count was tried first and is too kind to the unlucky end: with it, "bad" ran short in
--- 25-36% of Tailoring, Blacksmithing and Leatherworking runs where it promises one in ten.
--- Then the units each make-first step has to make for the steps after it, less what you hold.
--- Drawn once per route with a fixed seed, so a route always gets the same answer; only what is planned
--- varies with z.
+-- What each material really takes over the route, in LIST_RUNS runs of it with the real odds. A step's
+-- crafts are a sum of tosses, one for each of its points that is not sure (Solver.Chance). The normal
+-- approximation of that sum was tried first and is too kind to the unlucky end: with it, "bad" ran
+-- short in 25-36% of Tailoring, Blacksmithing and Leatherworking runs where it promises one in ten.
+-- So how often a step takes 20 crafts, 21, 22 ... is worked out exactly (StepRuns), cut into LIST_RUNS
+-- equal shares from luckiest to unluckiest, and each run takes one share of every step - in an order
+-- of its own for each step, shuffled with a fixed seed, so a route always gets the same answer and only
+-- what is planned varies with z. Until 1.5.4 every run tossed every point: 120,000 logarithms a route,
+-- 20 ms of every plan, and a step's unlucky end was whatever 400 tosses happened to hit.
+-- A MAKE-FIRST STEP IS MADE UNTIL ITS RANK, like any step: the guide stays on it while the skill is under
+-- its `to` (Plan.StepIndex goes by skill, Plan.CraftsLeft never says none left), so a run makes what the
+-- steps after it use in that run, or the crafts its own points take in that run, whichever is more - the
+-- two counts CountMadeFirst plans it by, so z can raise it like any step. Until 1.5.4 a run tossed its
+-- planned crafts once, and where they fell short of the rank the NEXT step started lower and crafted
+-- more: a shortfall no count of the step itself could cover, since the runs were drawn before any count
+-- was raised. Half the runs of "5-75 Rough Grinding Stone" ended short that way whatever z was, and one
+-- route-wide z ran to 5 (Engineering) and 9 (Leatherworking on "bad") trying.
 local LIST_RUNS = 400
+local LIST_GUARD = 100000       -- crafts in one step: never reached (a point's chance is 1 in 100 at worst)
+
+-- The crafts step `s` takes in each of the LIST_RUNS runs: n[1 .. LIST_RUNS]. rnd(k) draws 1 .. k.
+local function StepRuns(s, rnd)
+    local R = LIST_RUNS
+    -- its points: those that take a set number of crafts (orange, or more than a point a craft with its
+    -- intermediates), and those that are a toss each, won with chance q
+    local fixed, q, J = 0, {}, 0
+    local ups, rank = s.ups or 1, s.from
+    while rank < s.to do
+        local mean, var = Solver.PointCrafts(s.yellow, s.grey, ups, s.make, rank)
+        if mean then                                -- (grey there: no crafts make it a point)
+            if var <= 1e-9 or mean <= 1 then
+                fixed = fixed + mean
+            else
+                J = J + 1
+                q[J] = 1 / mean
+            end
+        end
+        rank = rank + ups
+    end
+    local n, least = {}, s.events or 0
+    if J == 0 then
+        local v = max(least, fixed)
+        for k = 1, R do n[k] = v end
+        return n
+    end
+    -- craft by craft, the chance that all J are won by now (`sure`): a[i] is the chance of i wins so
+    -- far. The k-th share, from the luckiest, is the count at which `sure` passes (k - 0.5) / R.
+    local a = { [0] = 1 }
+    for i = 1, J - 1 do a[i] = 0 end
+    local top, t, sure, filled = 0, 0, 0, 0
+    while filled < R do
+        t = t + 1
+        sure = sure + a[J - 1] * q[J]
+        for i = (top < J - 1) and top + 1 or J - 1, 1, -1 do
+            a[i] = a[i] * (1 - q[i + 1]) + a[i - 1] * q[i]
+        end
+        a[0] = a[0] * (1 - q[1])
+        if top < J - 1 then top = top + 1 end
+        while filled < R and ((filled + 0.5) / R <= sure or t >= LIST_GUARD) do
+            filled = filled + 1
+            n[filled] = t
+        end
+    end
+    -- which run gets which share: shuffled, so one step's luck says nothing of another's
+    for k = R, 2, -1 do
+        local j = rnd(k)
+        n[k], n[j] = n[j], n[k]
+    end
+    for k = 1, R do
+        local v = fixed + n[k]
+        n[k] = v > least and v or least
+    end
+    return n
+end
+
+-- What the runs take of each material to buy: a list of { id, runs = { units in run 1, 2, ... } }.
 local function SampleRuns(steps, yield)
     local seed = 20261128
-    local function uniform()
-        seed = (seed * 1103515245 + 12345) % 2147483648
-        return (seed + 0.5) / 2147483648
+    local function rnd(k)               -- Park and Miller's generator: every product is exact in a double
+        seed = (seed * 16807) % 2147483647
+        return 1 + seed % k
     end
-    -- crafts until the next point at `rank` for step s. What it depends on is worked out once per step and
-    -- rank: a plain count where nothing is left to chance (orange, grey = 0, or more than a point a craft),
-    -- else the log of the chance to miss, and each draw is then only a uniform number and a log
-    local fixed, logMiss = {}, {}
-    local function draw(s, rank)
-        local f, l = fixed[s], logMiss[s]
-        if not f then f, l = {}, {} fixed[s], logMiss[s] = f, l end
-        if f[rank] == nil and l[rank] == nil then
-            local mean, var = Solver.PointCrafts(s.yellow, s.grey, s.ups or 1, s.make, rank)
-            if not mean then f[rank] = 0                       -- grey there: no crafts make it a point
-            elseif var <= 1e-9 or mean <= 1 then f[rank] = mean
-            else l[rank] = math.log(1 - 1 / mean) end
-        end
-        if f[rank] then return f[rank] end
-        return ceil(math.log(uniform()) / l[rank] - 1e-9)
-    end
-    local runs = {}
-    for k = 1, LIST_RUNS do
-        if yield and k % 50 == 0 then yield() end
-        local use, made, behind = {}, {}, 0
-        for _, s in ipairs(steps) do
-            if s.madeFor then
-                local r = s.from - behind
-                for _ = 1, s.crafts do
-                    if uniform() < Solver.Chance(s.yellow, s.grey, floor(r)) then r = r + (s.ups or 1) end
-                end
-                behind = s.to - r
-            elseif s.attempts then
-                local n, ups = 0, s.ups or 1
-                local rank = s.from - behind
-                while rank < s.to do
-                    n = n + draw(s, rank)
-                    rank = rank + ups
-                end
-                behind = 0
-                n = max(s.events or 0, n)
-                for _, m in ipairs(s.mats or {}) do
-                    local t = m.priceSource == "made" and made or use
-                    t[m.id] = (t[m.id] or 0) + (m.per or 0) * n
-                end
-            end
-        end
-        for _, s in ipairs(steps) do
-            local mf = s.madeFor
-            if mf then
-                local qty = max(1, s.qty or 1)
-                local crafts = ceil(max(0, (made[s.item] or 0) - (mf.have or 0)) / qty - 1e-6)
-                    + (mf.extra or 0) / qty
-                for _, m in ipairs(s.mats or {}) do use[m.id] = (use[m.id] or 0) + (m.per or 0) * crafts end
-            end
-        end
-        runs[k] = use
-    end
-    return runs
-end
-
--- The share of those runs the list lasts to the end, with the counts as they stand (Recount).
-local function ListOdds(steps, runs)
-    local planned = {}
-    for _, s in ipairs(steps) do
+    local R = LIST_RUNS
+    local use, made = {}, {}            -- item -> units per run: to buy, and taken ready made
+    local function add(s, n)
         for _, m in ipairs(s.mats or {}) do
-            if m.priceSource ~= "made" then planned[m.id] = (planned[m.id] or 0) + (m.count or 0) end
+            local t = m.priceSource == "made" and made or use
+            local u, per = t[m.id], m.per or 0
+            if not u then
+                u = {}
+                for k = 1, R do u[k] = 0 end
+                t[m.id] = u
+            end
+            for k = 1, R do u[k] = u[k] + per * n[k] end
         end
     end
-    local lasts = 0
-    for _, use in ipairs(runs) do
-        local ok = true
-        for id, n in pairs(use) do
-            if n > (planned[id] or 0) + 1e-6 then ok = false break end
+    local own = {}
+    for i, s in ipairs(steps) do
+        if s.attempts then
+            if yield then yield() end
+            local n = StepRuns(s, rnd)
+            -- a make-first step: the crafts its own points take; what the route uses comes below
+            if s.madeFor then own[i] = n else add(s, n) end
         end
-        if ok then lasts = lasts + 1 end
     end
-    return lasts / #runs
+    -- from the end, as Recount does: a make-first step makes for the steps after it
+    for i = #steps, 1, -1 do
+        local s = steps[i]
+        local mf = s.madeFor
+        if mf then
+            local qty, have = max(1, s.qty or 1), mf.have or 0
+            local mine, need, n = own[i], made[s.item], {}
+            for k = 1, R do
+                local forSkill = mine and mine[k] or 0
+                local forRoute = need and ceil(max(0, need[k] - have) / qty - 1e-6) or 0
+                n[k] = forSkill > forRoute and forSkill or forRoute
+            end
+            add(s, n)
+        end
+    end
+    local rows = {}
+    for id, u in pairs(use) do rows[#rows + 1] = { id = id, runs = u } end
+    table.sort(rows, function(x, y) return x.id < y.id end)
+    return rows
 end
 
 --- Sets the route's counts for the player's luck over the WHOLE shopping list (see THE WHOLE LIST):
 --- every step's crafts and materials, the make-first counts, the costs. Returns the z it used and the
 --- chance the list lasts; also kept on the route (luckZ, listOdds) and each step (luckZ).
+--- WHAT THE ROUTE SAYS IT COSTS, all set here:
+---   crafts, casts      the steps' crafts as planned for luck; and every craft (see Totals)
+---   cost, knownCost    what the plan reckons the list as planned costs, with what the steps need first
+---                      (recipes, tools, stations); cost is nil when a material has no price
+---   expectedCrafts, expectedCasts, expectedCost    the same with no allowance for luck (z = 0)
+---   gold               what is expected to be spent, net: the expected list at its prices, less what a
+---                      vendor pays for everything made and not used, plus what the steps need first.
+---                      Under expectedCost by what the crafts that pay for themselves earn (the plan
+---                      counts those as free, never as a gain). nil when a material has no price.
+---   luckZ, listOdds, luckCap, luckShort    see THE WHOLE LIST and HOW FAR z MAY GO
 function Solver.ListLuck(route, yield)
     local steps = route.steps or {}
     local luck = Solver.Luck()
     local lo, want = LUCK_Z[luck], LUCK_Q[luck]
-    local runs = SampleRuns(steps, yield)
-    Recount(steps, lo)
-    local z, odds = lo, ListOdds(steps, runs)
+    local rows = SampleRuns(steps, yield)
+    local R, M, U = LIST_RUNS, #rows, {}
+    for j = 1, M do U[j] = rows[j].runs end
+    -- The share of the runs the list lasts to the end, with every count set for z (Recount). A run that
+    -- lasts at one z lasts at any higher - no count falls as z rises - and one that runs short does at
+    -- any lower: each run is looked at again only between the two.
+    local lastsAt, shortAt = {}, {}
+    local function Odds(at)
+        Recount(steps, at)
+        local planned, holds = {}, {}
+        for _, s in ipairs(steps) do
+            for _, m in ipairs(s.mats or {}) do
+                if m.priceSource ~= "made" then planned[m.id] = (planned[m.id] or 0) + (m.count or 0) end
+            end
+        end
+        for j = 1, M do holds[j] = (planned[rows[j].id] or 0) + 1e-6 end
+        local lasts = 0
+        for k = 1, R do
+            local p, f = lastsAt[k], shortAt[k]
+            if p and at >= p then
+                lasts = lasts + 1
+            elseif not (f and at <= f) then
+                local ok = true
+                for j = 1, M do
+                    if U[j][k] > holds[j] then ok = false break end
+                end
+                if ok then lastsAt[k], lasts = at, lasts + 1 else shortAt[k] = at end
+            end
+        end
+        return lasts / R
+    end
+    -- what the route is expected to take, before any allowance for luck
+    Recount(steps, 0)
+    local expected, expectedCasts, expectedCost, priced, spent = Totals(steps)
+    local z, odds = lo, Odds(lo)
+    local cap, short = LuckCap(steps, lo, want), nil
     if odds < want then
-        -- the smallest z that gets there: odds only grow with z
-        local hi = lo + 1
-        Recount(steps, hi)
-        while ListOdds(steps, runs) < want and hi < lo + 8 do
-            hi = hi + 1
-            Recount(steps, hi)
+        -- the smallest z that gets there: odds only grow with z. Not past the cap: if the list does not
+        -- last as often as wanted even there, the runs short at the cap are short for a reason no count
+        -- covers, and z is asked to do for the others what the setting asks of a whole list.
+        local hi = cap
+        local reach = Odds(hi)
+        if reach < want then short, want = true, want * reach end
+        if odds < want then             -- (else the setting's own z already does as well as any)
+            for _ = 1, 13 do            -- to within a thousandth of a standard deviation: far below a craft
+                if yield then yield() end
+                local mid = (lo + hi) / 2
+                if Odds(mid) >= want then hi = mid else lo = mid end
+            end
+            z = hi
         end
-        for _ = 1, 12 do                -- to within a thousandth of a standard deviation: far below a craft
-            if yield then yield() end
-            local mid = (lo + hi) / 2
-            Recount(steps, mid)
-            if ListOdds(steps, runs) >= want then hi = mid else lo = mid end
-        end
-        z = hi
-        Recount(steps, z)
-        odds = ListOdds(steps, runs)
+        odds = Odds(z)
     end
-    local total, cost, known = 0, 0, true
-    for _, s in ipairs(steps) do
-        total = total + s.crafts
-        if s.cost then cost = cost + s.cost else known = false end
-        for _, t in ipairs(s.prereqs or {}) do cost = cost + (t.cost or 0) end
-    end
-    route.crafts, route.knownCost = total, cost
+    local total, casts, cost, known = Totals(steps)
+    route.crafts, route.casts, route.knownCost = total, casts, cost
     if route.cost then route.cost = known and cost or nil end
+    route.expectedCrafts, route.expectedCasts = expected, expectedCasts
+    route.expectedCost = route.cost and priced and expectedCost or nil
+    route.gold = route.cost and priced and spent or nil
     route.luckZ, route.listOdds = z, odds
+    -- luckCap: as far as z may go for this list; luckShort: true when the list lasts less often than the
+    -- setting promises even there (listOdds says how often).
+    route.luckCap, route.luckShort = cap, short
     return z, odds
 end
